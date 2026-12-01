@@ -60,7 +60,7 @@ test('recorre el shell real y registra las vistas R1 en ambos temas', async ({ p
           await expect(surface).toHaveCSS('background-color', theme === 'claro' ? 'rgb(255, 255, 255)' : 'rgb(32, 39, 37)');
           expect(await ratio(kpi.locator('small'))).toBeGreaterThanOrEqual(4.5);
         } else if (label === 'Mapa') {
-          await expect(page.locator('[data-alert-id]').first()).toBeAttached();
+          await expect(content.locator('[data-alert-id], .alert-map-cluster').first()).toBeAttached();
           const locate = content.getByRole('button', { name: 'Mi ubicación' });
           await expect(locate).toBeEnabled();
           const notice = content.locator('.map-tile-notice');

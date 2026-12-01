@@ -11,12 +11,105 @@ async function placeReportPin(page: Page) {
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/v1/me/alerts', route => route.fulfill({ json: { items: [], total: 0, nextCursor: null } }));
+  await page.route('**/v1/me/reputation', route => route.fulfill({ json: { confirmedAlerts: 0 } }));
   await page.route('**/v1/admin/moderation/indicators', route => route.fulfill({ json: { openReports: 0, resolvedReports: 0, hiddenAlerts: 0, suspendedAccounts: 0 } }));
   await page.route('**/tile.openstreetmap.org/**', route => route.abort());
   await page.route('**/v1/alerts/map', route => route.fulfill({ json: { items: [], total: 0, truncated: false } }));
   await page.route('**/v1/alerts', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Conductor', role: 'user' } }));
   await page.route('**/v1/alerts/*/confirmation/me', route => route.fulfill({ json: { isAuthor: false, confirmation: null } }));
+});
+
+test('closes only the selected personal report and keeps the section and focus', async ({ page }) => {
+  const alert = { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb35', title: 'Cierre en el kilómetro 19',
+    status: 'active', isAuthor: true, description: 'Intervención en el carril derecho', category: 'poor_road',
+    authorAlias: 'Conductor', location: { latitude: 10, longitude: -74 }, observedAt: '2026-11-02T14:30:00Z',
+    receivedAt: '2026-11-02T14:31:00Z', expiresAt: '2026-11-02T19:00:00Z',
+    impact: 'partial', severity: 'medium', photoStatus: 'none', stillActiveCount: 1, noLongerActiveCount: 0 };
+  let writes = 0;
+  await page.route('**/v1/me/alerts', route => route.fulfill({ json: { items: [alert, {
+    ...alert, id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb36', title: 'Reporte vencido', status: 'expired',
+  }], total: 2, nextCursor: null } }));
+  await page.route(`**/v1/alerts/${alert.id}/closure`, route => {
+    expect(route.request().method()).toBe('PUT');
+    writes++;
+    return route.fulfill({ json: { ...alert, status: 'closed', closureReason: 'author_closed' } });
+  });
+  await page.goto('/e2e/alerts-fixture.html#mine');
+  const report = page.getByRole('article').filter({ has: page.getByRole('heading', { name: alert.title }) });
+  const opener = report.getByRole('button', { name: 'Cerrar alerta' });
+  const dialog = page.getByRole('dialog', { name: 'Cerrar alerta' });
+  await opener.click();
+  await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(opener).toBeFocused();
+  expect(writes).toBe(0);
+  await opener.press('Enter');
+  await dialog.getByRole('button', { name: 'Confirmar cierre' }).click();
+  await expect(report.getByText('Cerrada por quien la publicó.')).toBeVisible();
+  await expect(report.getByRole('heading', { name: alert.title })).toBeFocused();
+  await expect(page.getByRole('status').filter({ hasText: 'Alerta cerrada.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reporte vencido' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cerrar alerta' })).toHaveCount(0);
+  await expect(page).toHaveURL(/#mine$/);
+  expect(writes).toBe(1);
+});
+
+test('reports community reputation from the API with a recoverable error state', async ({ page }) => {
+  let succeeded = false;
+  await page.route('**/v1/me/reputation', route => succeeded
+    ? route.fulfill({ json: { confirmedAlerts: 2 } }) : route.fulfill({ status: 503 }));
+  await page.goto('/e2e/alerts-fixture.html#profile');
+  const reputation = page.getByRole('region', { name: 'Reputación comunitaria' });
+  await expect(reputation.getByText('No se pudo consultar la reputación.')).toBeVisible();
+  succeeded = true;
+  await reputation.getByRole('button', { name: 'Reintentar' }).click();
+  await expect(reputation.getByText('2 alertas confirmadas por la comunidad')).toBeVisible();
+});
+
+test('refreshes the card after a closing conflict and explains the expiry', async ({ page }) => {
+  const alert = { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb35', title: 'Incidente en la glorieta',
+    status: 'active', isAuthor: true, description: 'Atención en el carril derecho', category: 'poor_road',
+    authorAlias: 'Conductor', location: { latitude: 10, longitude: -74 }, observedAt: '2026-11-02T14:30:00Z',
+    receivedAt: '2026-11-02T14:31:00Z', expiresAt: '2026-11-02T19:00:00Z',
+    impact: 'partial', severity: 'medium', photoStatus: 'none', stillActiveCount: 1, noLongerActiveCount: 0 };
+  await page.route('**/v1/me/alerts', route => route.fulfill({ json: { items: [alert], total: 1, nextCursor: null } }));
+  await page.route(`**/v1/alerts/${alert.id}/closure`, route => route.fulfill({ status: 409,
+    contentType: 'application/problem+json', json: { title: 'Alerta vencida', detail: 'La alerta ya venció.' },
+  }));
+  await page.route(`**/v1/alerts/${alert.id}`, route => route.fulfill({ json: { ...alert, status: 'expired' } }));
+  await page.goto('/e2e/alerts-fixture.html#mine');
+  await page.getByRole('button', { name: 'Cerrar alerta' }).click();
+  await page.getByRole('dialog', { name: 'Cerrar alerta' }).getByRole('button', { name: 'Confirmar cierre' }).click();
+  await expect(page.getByText('Vencida', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'La alerta ya venció.' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cerrar alerta' })).toHaveCount(0);
+  await expect(page).toHaveURL(/#mine$/);
+});
+
+test('lets an administrator close an alert from the pin detail', async ({ page }) => {
+  const alert = { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb35', title: 'Choque en la variante',
+    status: 'active', isAuthor: false, myConfirmation: null, description: 'Reducción de carril', category: 'accident',
+    authorAlias: 'Conductora', location: { latitude: 10, longitude: -74 }, observedAt: '2026-11-02T14:30:00Z',
+    receivedAt: '2026-11-02T14:31:00Z', expiresAt: '2026-11-02T19:00:00Z',
+    impact: 'partial', severity: 'medium', photoStatus: 'none', stillActiveCount: 1, noLongerActiveCount: 0 };
+  const closed = { ...alert, status: 'closed', closureReason: 'admin_closed' };
+  let written = false;
+  await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Admin', role: 'admin' } }));
+  await page.route('**/v1/alerts/map', route => route.fulfill({ json: { items: [written ? closed : alert], total: 1, truncated: false } }));
+  await page.route(`**/v1/alerts/${alert.id}/closure`, route => {
+    written = true;
+    return route.fulfill({ json: closed });
+  });
+  await page.goto('/e2e/alerts-fixture.html#map');
+  await page.locator(`[data-alert-id="${alert.id}"]`).press('Enter');
+  await page.locator('.map-popup-title').press('Enter');
+  const details = page.getByRole('dialog', { name: 'Detalle de alerta' });
+  await details.getByRole('button', { name: 'Cerrar alerta' }).click();
+  await page.getByRole('dialog', { name: 'Cerrar alerta' }).getByRole('button', { name: 'Confirmar cierre' }).click();
+  await expect(details.getByText('Cerrada por moderación.')).toBeVisible();
+  await expect(details.getByRole('heading', { name: alert.title })).toBeFocused();
+  await expect(page).toHaveURL(/#map$/);
 });
 
 test('loads the personal history independently of community filters and advances its own cursor', async ({ page }) => {

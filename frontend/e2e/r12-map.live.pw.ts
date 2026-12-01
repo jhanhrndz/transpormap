@@ -10,6 +10,12 @@ function mapResponse(page: Page, filter: Record<string, unknown> = {}) {
   });
 }
 
+async function expectMappedCount(page: Page, expected: number) {
+  await expect.poll(() => page.locator('[data-alert-id], .alert-map-cluster').evaluateAll(nodes =>
+    nodes.reduce((total, node) => total + (node.hasAttribute('data-alert-id') ? 1 : Number(node.textContent)), 0),
+  )).toBe(expected);
+}
+
 test('draws all matching map pins independently of feed pagination', async ({ page }, info) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 950 });
@@ -24,7 +30,7 @@ test('draws all matching map pins independently of feed pagination', async ({ pa
   const seeded = (result: MapResult) => result.items.filter(item => item.id.startsWith('22000000-')).map(item => item.id);
   expect(seeded(all)).toHaveLength(36);
   expect(all.truncated).toBe(false);
-  await expect(page.locator('[data-alert-id]')).toHaveCount(all.total);
+  await expectMappedCount(page, all.total);
   const categorySelect = page.getByRole('combobox', { name: 'Tipo', exact: true });
   const categories = await categorySelect.evaluate(select =>
     Array.from((select as HTMLSelectElement).options, option => option.value).filter(Boolean));
@@ -34,7 +40,7 @@ test('draws all matching map pins independently of feed pagination', async ({ pa
     const queried = mapResponse(page, { category });
     await categorySelect.selectOption(category);
     const result = await (await queried).json() as MapResult;
-    await expect(page.locator('[data-alert-id]')).toHaveCount(result.total);
+    await expectMappedCount(page, result.total);
     perType.push(...seeded(result));
   }
   expect(perType.sort()).toEqual(seeded(all).sort());
@@ -43,9 +49,11 @@ test('draws all matching map pins independently of feed pagination', async ({ pa
   await categorySelect.selectOption('');
   await page.getByRole('combobox', { name: 'Severidad', exact: true }).selectOption('medium');
   const filtered = await (await medium).json() as MapResult;
-  await expect(page.locator('[data-alert-id]')).toHaveCount(filtered.total);
+  await expectMappedCount(page, filtered.total);
   const resultIds = await page.locator('[data-alert-id]').evaluateAll(pins => pins.map(pin => pin.getAttribute('data-alert-id')));
-  expect(resultIds.sort()).toEqual(filtered.items.map(item => item.id).sort());
+  const expectedIds = filtered.items.map(item => item.id).sort();
+  if (resultIds.length === filtered.total) expect(resultIds.sort()).toEqual(expectedIds);
+  else expect(expectedIds).toEqual(expect.arrayContaining(resultIds));
   await page.screenshot({ path: info.outputPath('mapa-filtro-escritorio.png') });
   const feedLoaded = page.waitForResponse(response => {
     const url = new URL(response.url());
@@ -62,7 +70,7 @@ test('draws all matching map pins independently of feed pagination', async ({ pa
     await expect(page.getByRole('button', { name: 'Cargando…' })).toHaveCount(0);
   }
   const feedIds = await page.locator('[data-feed-alert]').evaluateAll(items => items.map(item => item.getAttribute('data-feed-alert')));
-  expect(feedIds.sort()).toEqual(resultIds.sort());
+  expect(feedIds.sort()).toEqual(expectedIds);
   await page.evaluate(() => window.scrollTo(0, 350));
   await expect(page.locator('.feed-desktop-title')).toHaveAttribute('data-compact', 'true');
   await expect(page.locator('.feed-desktop-title .context')).toBeHidden();

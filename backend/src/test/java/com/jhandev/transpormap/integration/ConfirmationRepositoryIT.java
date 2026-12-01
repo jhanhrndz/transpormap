@@ -3,7 +3,7 @@ package com.jhandev.transpormap.integration;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.jhandev.transpormap.alert.*;
-import com.jhandev.transpormap.alert.persistence.JdbcConfirmationRepository;
+import com.jhandev.transpormap.alert.persistence.ConfirmationRepository;
 import com.jhandev.transpormap.alert.persistence.PostgisInfrastructure;
 import com.jhandev.transpormap.alert.persistence.AlertRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -12,6 +12,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
 import org.postgresql.ds.PGSimpleDataSource;
@@ -21,7 +23,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 @Testcontainers
-class JdbcConfirmationRepositoryIT {
+class ConfirmationRepositoryIT {
     private static final DockerImageName IMAGE = DockerImageName.parse(
             "postgis/postgis@sha256:b2379049e1d7623127ec61ba802a44706109bf91c23ec76b8f323888fd037ed9")
             .asCompatibleSubstituteFor("postgres");
@@ -38,20 +40,34 @@ class JdbcConfirmationRepositoryIT {
         PostgisInfrastructure.connectAndMigrate(database.getJdbcUrl(), database.getUsername(), database.getPassword());
         var data = new PGSimpleDataSource(); data.setUrl(database.getJdbcUrl());
         data.setUser(database.getUsername()); data.setPassword(database.getPassword());
-        persistence = AccountRepositoryTestContext.open(data);
+        Instant now=Instant.parse("2026-01-01T10:00:00Z");
+        Instant precise=now.plusNanos(123456789);
+        var clock = Clock.fixed(precise, ZoneOffset.UTC);
+        persistence = AccountRepositoryTestContext.open(data, 5, clock);
         var alerts = persistence.getBean(AlertRepository.class);
         UUID author=UUID.randomUUID(), voter=UUID.randomUUID();
         try (var c=data.getConnection(); var p=c.prepareStatement(
                 "INSERT INTO transpormap_private.tm_account VALUES (?, 'issuer', ?, 'Demo', 'ACTIVE', 'USER')")) {
             for (UUID id : new UUID[]{author,voter}) { p.setObject(1,id); p.setString(2,id.toString()); p.executeUpdate(); }
         }
-        Instant now=Instant.parse("2026-01-01T10:00:00Z");
         var alert=alerts.create(author,"confirmation-key-123",new CreateAlertCommand(UUID.randomUUID(),"Alerta demo",
                 "Descripción sintética",AlertCategory.ACCIDENT,RoadImpact.CLOSED,Severity.HIGH,
                 new GeoPoint(10.99,-74.8),now,PhotoIntent.NONE,null,null,null),now);
-        Instant precise=now.plusNanos(123456789);
-        var repository=new JdbcConfirmationRepository(data,Clock.fixed(precise,ZoneOffset.UTC));
-        var first=repository.put(voter,alert.id(),ConfirmationRules.Choice.STILL_ACTIVE);
+        var repository=persistence.getBean(ConfirmationRepository.class);
+        ConfirmationRules.Confirmation first;
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var ready = new CountDownLatch(2);
+            Callable<ConfirmationRules.Confirmation> confirm = () -> {
+                ready.countDown();
+                ready.await();
+                return repository.put(voter, alert.id(), ConfirmationRules.Choice.STILL_ACTIVE);
+            };
+            var a = pool.submit(confirm);
+            var b = pool.submit(confirm);
+            first = a.get();
+            assertEquals(first, b.get());
+        }
+        assertEquals(now.plusNanos(123457000), first.confirmedAt());
         assertEquals(first,repository.findMine(voter,alert.id()).confirmation().orElseThrow());
         assertFalse(repository.findMine(voter,alert.id()).isAuthor());
         assertTrue(repository.findMine(author,alert.id()).confirmation().isEmpty());
@@ -90,7 +106,7 @@ class JdbcConfirmationRepositoryIT {
         try (var c=data.getConnection(); var p=c.prepareStatement("UPDATE transpormap_private.tm_account SET state='SUSPENDED' WHERE id=?")) {
             p.setObject(1,voter);p.executeUpdate();
         }
-        assertThrows(JdbcConfirmationRepository.Forbidden.class,()->repository.delete(voter,alert.id()));
-        assertThrows(JdbcConfirmationRepository.Forbidden.class,()->repository.findMine(voter,alert.id()));
+        assertThrows(ConfirmationRepository.Forbidden.class,()->repository.delete(voter,alert.id()));
+        assertThrows(ConfirmationRepository.Forbidden.class,()->repository.findMine(voter,alert.id()));
     }
 }

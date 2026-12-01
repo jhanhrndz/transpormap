@@ -48,6 +48,15 @@ public class AlertController {
     public AlertApplicationService.View find(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id) throws SQLException {
         return service.find(jwt,id);
     }
+    @PutMapping("/alerts/{id}/closure")
+    public AlertApplicationService.View close(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) throws SQLException {
+        return service.close(jwt, id);
+    }
+    @GetMapping("/me/reputation")
+    public ResponseEntity<AlertApplicationService.Reputation> reputation(@AuthenticationPrincipal Jwt jwt)
+            throws SQLException {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate()).body(service.reputation(jwt));
+    }
     @PostMapping("/alerts")
     public ResponseEntity<AlertApplicationService.View> create(@AuthenticationPrincipal Jwt jwt,
             @RequestHeader("Idempotency-Key") String key,@Valid @RequestBody CreateAlertRequest request) throws SQLException {
@@ -56,6 +65,15 @@ public class AlertController {
     }
     @ExceptionHandler({AlertApplicationService.Forbidden.class,AlertRepository.Unavailable.class})
     ProblemDetail forbidden() { return problem(HttpStatus.FORBIDDEN,"Acceso denegado"); }
+    @ExceptionHandler(AlertRepository.ClosureForbidden.class)
+    ProblemDetail closureForbidden() { return problem(HttpStatus.FORBIDDEN, "Tu cuenta no puede cerrar esta alerta."); }
+    @ExceptionHandler(AlertRepository.ClosureExpired.class)
+    ProblemDetail closureExpired() {
+        var detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, "La alerta ya venció y no se puede cerrar.");
+        detail.setTitle("Alerta vencida");
+        detail.setProperty("code", "alert_already_expired");
+        return detail;
+    }
     @ExceptionHandler(AlertApplicationService.NotFound.class)
     ProblemDetail notFound() { return problem(HttpStatus.NOT_FOUND,"Alerta no disponible"); }
     @ExceptionHandler(AlertRepository.Conflict.class)

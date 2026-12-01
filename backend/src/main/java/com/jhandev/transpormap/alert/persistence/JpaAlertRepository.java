@@ -4,6 +4,7 @@ import com.jhandev.transpormap.alert.AlertTimeRules;
 import com.jhandev.transpormap.alert.CreateAlertCommand;
 import com.jhandev.transpormap.alert.GeoPoint;
 import com.jhandev.transpormap.alert.AlertSearch;
+import com.jhandev.transpormap.identity.persistence.AccountRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.io.ByteArrayOutputStream;
@@ -16,11 +17,13 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
@@ -36,14 +39,14 @@ class JpaAlertRepository implements AlertRepository {
     private static final String VISIBLE_FOR_ACCOUNT = "(a.removedAt is null or " + VIEWER_IS_ADMIN + ")";
     private static final String SELECT_FIELDS = """
             select a, author.alias,
-                   (select count(*) from AlertConfirmationProjection v where v.alertId = a.id and v.value = 'still_active'),
-                   (select count(*) from AlertConfirmationProjection v where v.alertId = a.id and v.value = 'no_longer_active'),
-                   (select max(v.updatedAt) from AlertConfirmationProjection v where v.alertId = a.id),
+                   (select count(*) from AlertConfirmationEntity v where v.alertId = a.id and v.value = 'still_active'),
+                   (select count(*) from AlertConfirmationEntity v where v.alertId = a.id and v.value = 'no_longer_active'),
+                   (select max(v.updatedAt) from AlertConfirmationEntity v where v.alertId = a.id),
                    mine.value, mine.updatedAt
             """;
     private static final String VISIBLE_SOURCE = """
             from AlertEntity a join AccountEntity author on author.id = a.authorId
-            left join AlertConfirmationProjection mine on mine.alertId = a.id and mine.voterId = :account
+            left join AlertConfirmationEntity mine on mine.alertId = a.id and mine.voterId = :account
             where
             """ + VISIBLE_FOR_ACCOUNT;
     private static final String SELECT_VISIBLE = SELECT_FIELDS + VISIBLE_SOURCE;
@@ -53,15 +56,19 @@ class JpaAlertRepository implements AlertRepository {
 
     private final EntityManager entityManager;
     private final AlertRows rows;
+    private final AccountRepository accounts;
+    private final Clock clock;
     private final int maxAlertsPerHour;
 
-    JpaAlertRepository(EntityManager entityManager, AlertRows rows,
+    JpaAlertRepository(EntityManager entityManager, AlertRows rows, AccountRepository accounts, ObjectProvider<Clock> clocks,
             @Value("${transpormap.alerts.max-per-account-per-hour:5}") int maxAlertsPerHour) {
         if (maxAlertsPerHour < 1 || maxAlertsPerHour > 100) {
             throw new IllegalArgumentException("El límite debe estar entre 1 y 100");
         }
         this.entityManager = entityManager;
         this.rows = rows;
+        this.accounts = accounts;
+        this.clock = clocks.getIfAvailable(Clock::systemUTC);
         this.maxAlertsPerHour = maxAlertsPerHour;
     }
 
@@ -96,6 +103,37 @@ class JpaAlertRepository implements AlertRepository {
     @Override
     public Optional<VisibleAlert> findVisible(UUID account, UUID id) {
         requireActive(account, LockModeType.PESSIMISTIC_READ);
+        return visibleForAccount(account, id);
+    }
+
+    @Override
+    public Optional<VisibleAlert> close(UUID actor, UUID id) {
+        var account = accounts.lockActive(actor).orElseThrow(Unavailable::new);
+        var candidate = rows.findLocked(id).filter(alert -> alert.removedAt == null);
+        if (candidate.isEmpty()) return Optional.empty();
+        var alert = candidate.orElseThrow();
+        boolean author = actor.equals(alert.authorId);
+        if (!author && !"ADMIN".equals(account.role())) throw new ClosureForbidden();
+        if (alert.closedAt == null) {
+            Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
+            if (!now.isBefore(alert.expiresAt)) throw new ClosureExpired();
+            alert.close(actor, now, author ? "author_closed" : "admin_closed");
+        }
+        return visibleForAccount(actor, id);
+    }
+
+    @Override
+    public int markExpired(Instant now) {
+        return rows.markExpired(now.truncatedTo(ChronoUnit.MICROS));
+    }
+
+    @Override
+    public long countConfirmedOwnAlerts(UUID account) {
+        accounts.lockActive(account).orElseThrow(Unavailable::new);
+        return rows.countConfirmedOwnAlerts(account);
+    }
+
+    private Optional<VisibleAlert> visibleForAccount(UUID account, UUID id) {
         return entityManager.createQuery(SELECT_VISIBLE + " and a.id = :id", Object[].class)
                 .setParameter("account", account).setParameter("id", id)
                 .getResultList().stream().findFirst().map(JpaAlertRepository::visible);
@@ -324,7 +362,7 @@ class JpaAlertRepository implements AlertRepository {
                 AlertEntity.coordinates(alert.segmentStart), AlertEntity.coordinates(alert.segmentEnd),
                 (String) record[1], alert.receivedAt, alert.expiresAt, alert.closedAt, alert.photoIntent,
                 (long) record[2], (long) record[3], (Instant) record[4], alert.authorId,
-                (String) record[5], (Instant) record[6], alert.placeReference, alert.removedAt != null);
+                (String) record[5], (Instant) record[6], alert.placeReference, alert.removedAt != null, alert.closureReason);
     }
 
     private static String hash(CreateAlertCommand c) {

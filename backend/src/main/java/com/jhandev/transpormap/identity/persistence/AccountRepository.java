@@ -15,6 +15,7 @@ public interface AccountRepository {
     Optional<Account> findActive(String issuer, String subject);
     Optional<Account> updateAlias(String issuer, String subject, String alias);
     Optional<Account> findActiveById(UUID id);
+    Optional<Account> lockActive(UUID id);
     Optional<LoginAccount> findLogin(String normalizedEmail);
     Account register(String normalizedEmail, String alias, String passwordHash);
     Optional<ModerationAccount> lockForModeration(UUID id);

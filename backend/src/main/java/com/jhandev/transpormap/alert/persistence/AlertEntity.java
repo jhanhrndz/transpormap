@@ -45,6 +45,9 @@ class AlertEntity {
     @Column(name = "segment_start", columnDefinition = "geometry(Point,4326)") Point segmentStart;
     @Column(name = "segment_end", columnDefinition = "geometry(Point,4326)") Point segmentEnd;
     @Column(name = "closed_at") Instant closedAt;
+    @Column(name = "closed_by") UUID closedBy;
+    @Column(name = "closure_reason") String closureReason;
+    @Column(name = "expired_at") Instant expiredAt;
     @Column(name = "removed_at") Instant removedAt;
 
     protected AlertEntity() {}
@@ -73,6 +76,12 @@ class AlertEntity {
 
     void setHiddenAt(Instant hiddenAt) {
         removedAt = hiddenAt;
+    }
+
+    void close(UUID actor, Instant now, String reason) {
+        closedAt = now;
+        closedBy = actor;
+        closureReason = reason;
     }
 
     private static Point geometry(GeoPoint point) {

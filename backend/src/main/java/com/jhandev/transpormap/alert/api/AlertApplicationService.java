@@ -33,6 +33,7 @@ public final class AlertApplicationService {
         public Page(List<View> items, String nextCursor) { this(items, nextCursor, items.size()); }
     }
     public record Created(View alert, boolean created) {}
+    public record Reputation(long confirmedAlerts) {}
     private record Boundary(Instant time, UUID id) {
         private static final Boundary FIRST = new Boundary(null, null);
     }
@@ -103,6 +104,14 @@ public final class AlertApplicationService {
         UUID accountId=account(jwt);
         return view(alerts.findVisible(accountId,id).orElseThrow(NotFound::new),accountId);
     }
+    public View close(Jwt jwt, UUID id) throws SQLException {
+        UUID actor = account(jwt);
+        return view(alerts.close(actor, id).orElseThrow(NotFound::new), actor);
+    }
+
+    public Reputation reputation(Jwt jwt) throws SQLException {
+        return new Reputation(alerts.countConfirmedOwnAlerts(account(jwt)));
+    }
     public Created create(Jwt jwt,String key,CreateAlertRequest request) throws SQLException {
         UUID owner=account(jwt);
         Instant observed;
@@ -127,7 +136,7 @@ public final class AlertApplicationService {
         String status=a.closedAt()!=null ? "closed" : !asOf.isBefore(a.expiresAt()) ? "expired" : "active";
         return new View(a.id(),a.title(),a.description(),a.category(),a.impact(),a.severity(),a.location(),
                 a.observedAt(),a.roadName(),a.segmentStart(),a.segmentEnd(),a.authorAlias(),a.receivedAt(),
-                a.expiresAt(),status,a.photoStatus(),a.stillActiveCount(),a.noLongerActiveCount(),a.latestConfirmationAt(),null,
+                a.expiresAt(),status,a.photoStatus(),a.stillActiveCount(),a.noLongerActiveCount(),a.latestConfirmationAt(),a.closureReason(),
                 accountId.equals(a.authorId()),a.myConfirmation()==null ? null : new MyConfirmation(a.myConfirmation(),a.myConfirmationAt()),
                 a.placeReference(), a.hidden());
     }

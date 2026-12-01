@@ -676,6 +676,13 @@ input:focus, textarea:focus, select:focus { border-color: #43a5a2; }
 .personal-history > .alert-list { display: grid; gap: 10px; }
 .personal-history-entry { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: .5rem; }
 .personal-history-entry h3 { overflow-wrap: anywhere; }
+.alert-close-action { min-height: 44px; }
+.alert-close-action[aria-disabled="true"] { cursor: wait; }
+.personal-history .alert-close-action { margin-top: .75rem; }
+.profile-reputation { padding: 1rem; border: 1px solid var(--cabina-line); border-radius: var(--radius-control); }
+.profile-reputation h2 { margin: 0 0 .5rem; font-size: 1rem; }
+.profile-reputation p { margin: 0; }
+.profile-reputation p + button { margin-top: .75rem; min-height: 44px; }
 .personal-history > button { min-height: 44px; }
 .profile-screen { padding: clamp(20px, 3vw, 34px); }
 .profile-screen .profile-settings, .profile-screen .profile-facts { width: 100%; max-width: none; }

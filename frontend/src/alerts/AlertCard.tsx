@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Alert } from '../api/alerts';
+import { alertClosureLabel } from './AlertClosure';
 import { FeedPhoto } from './FeedPhoto';
 import { formatFeedTime } from './feedTime';
 
@@ -22,6 +23,7 @@ export function AlertCard({ alert, media, children }: {
 }) {
   const initials = alert.authorAlias.trim().split(/\s+/).slice(0, 2)
     .map(name => Array.from(name)[0]?.toLocaleUpperCase('es-CO')).join('');
+  const closure = alertClosureLabel(alert);
   return <article className="alert-post">
     <header className="post-author">
       <span className="post-avatar" aria-hidden="true">{initials}</span>
@@ -36,9 +38,10 @@ export function AlertCard({ alert, media, children }: {
       <span>Severidad: {severities[alert.severity ?? ''] ?? 'Por confirmar'}</span>
     </div>
     <div className="post-body">
-      <h3>{alert.title}</h3>
+      <h3 tabIndex={-1}>{alert.title}</h3>
       {alert.placeReference && <p className="post-reference">Referencia del lugar: {alert.placeReference}</p>}
       <p>{alert.description}</p>
+      {closure && <p className="post-reference">{closure}</p>}
     </div>
     {alert.photoStatus === 'available' && media && <FeedPhoto title={alert.title} alertId={alert.id} {...media} />}
     <footer className="post-footer">

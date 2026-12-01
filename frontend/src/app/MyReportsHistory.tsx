@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, createAlertsApi, type AlertPage } from '../api/alerts';
+import { ApiError, createAlertsApi, type Alert, type AlertPage } from '../api/alerts';
+import { alertClosureLabel, CloseAlertAction } from '../alerts/AlertClosure';
 import { useFeedback } from './Feedback';
 
 type Props = {
@@ -9,6 +10,7 @@ type Props = {
   online: boolean;
   revision: number;
   onDenied: () => void;
+  onAlertChanged: (alert: Alert) => void;
 };
 
 const statusLabels: Record<string, string> = { active: 'Activa', expired: 'Vencida', closed: 'Cerrada' };
@@ -16,7 +18,7 @@ const observationDate = new Intl.DateTimeFormat('es-CO', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Bogota',
 });
 
-export function MyReportsHistory({ apiBaseUrl, accessToken, transport, online, revision, onDenied }: Props) {
+export function MyReportsHistory({ apiBaseUrl, accessToken, transport, online, revision, onDenied, onAlertChanged }: Props) {
   const api = useMemo(() => apiBaseUrl ? createAlertsApi(apiBaseUrl, transport) : null, [apiBaseUrl, transport]);
   const notify = useFeedback();
   const [page, setPage] = useState<AlertPage | null>(null);
@@ -60,8 +62,11 @@ export function MyReportsHistory({ apiBaseUrl, accessToken, transport, online, r
     try {
       const next = await api.myAlerts(token.current, page.nextCursor, request.signal);
       if (request.signal.aborted) return;
-      const existing = new Set(page.items.map(item => item.id));
-      setPage({ ...next, items: [...page.items, ...next.items.filter(item => !existing.has(item.id))] });
+      setPage(current => {
+        if (!current) return current;
+        const existing = new Set(current.items.map(item => item.id));
+        return { ...next, items: [...current.items, ...next.items.filter(item => !existing.has(item.id))] };
+      });
       if (!next.nextCursor) heading.current?.focus({ preventScroll: true });
     } catch (error) {
       if (request.signal.aborted) return;
@@ -73,6 +78,11 @@ export function MyReportsHistory({ apiBaseUrl, accessToken, transport, online, r
         setLoadingMore(false);
       }
     }
+  }
+
+  function applyAlert(alert: Alert) {
+    setPage(current => current && { ...current, items: current.items.map(item => item.id === alert.id ? alert : item) });
+    onAlertChanged(alert);
   }
 
   return <section className="personal-history" aria-labelledby="personal-history-title">
@@ -90,7 +100,7 @@ export function MyReportsHistory({ apiBaseUrl, accessToken, transport, online, r
       : <ul className="alert-list">{page.items.map(alert => <li key={alert.id}>
         <article>
           <div className="personal-history-entry">
-            <h3>{alert.title}</h3>
+            <h3 tabIndex={-1}>{alert.title}</h3>
             <span className="status-pill">{alert.hidden ? 'Oculta' : statusLabels[alert.status] ?? 'Sin estado'}</span>
           </div>
           {alert.placeReference && <p className="meta">{alert.placeReference}</p>}
@@ -98,6 +108,9 @@ export function MyReportsHistory({ apiBaseUrl, accessToken, transport, online, r
           <p className="meta">Observación: <time dateTime={alert.observedAt}>{observationDate.format(new Date(alert.observedAt))}</time></p>
           <div className="confirmation-counts"><span>Vigente: {alert.stillActiveCount ?? 0}</span>
             <span>No vigente: {alert.noLongerActiveCount ?? 0}</span></div>
+          {alertClosureLabel(alert) && <p className="meta">{alertClosureLabel(alert)}</p>}
+          {apiBaseUrl && <CloseAlertAction alert={alert} apiBaseUrl={apiBaseUrl} accessToken={accessToken}
+            transport={transport} onChanged={applyAlert} onDenied={onDenied} />}
         </article>
       </li>)}</ul>}
     {online && page?.nextCursor && <button type="button" className="secondary" disabled={loadingMore} onClick={() => void loadMore()}>

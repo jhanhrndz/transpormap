@@ -30,6 +30,9 @@ interface AccountRows extends JpaRepository<AccountEntity, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<AccountEntity> findByIssuerAndSubjectAndState(String issuer, String subject, String state);
 
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    Optional<AccountEntity> findByIdAndState(UUID id, String state);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("from AccountEntity where id = :id")
     Optional<AccountEntity> findForModeration(UUID id);

@@ -7,12 +7,15 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 import com.jhandev.transpormap.alert.persistence.AlertRepository;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -49,6 +52,30 @@ class AlertControllerTest {
     @Test void anonymousCannotRead() throws Exception {
         mvc.perform(get("/v1/alerts")).andExpect(status().isUnauthorized());
         verifyNoInteractions(service);
+    }
+    @Test void closureDistinguishesMissingAuthorizationAndExpiredAlert() throws Exception {
+        UUID id = UUID.randomUUID();
+        mvc.perform(put("/v1/alerts/{id}/closure", id).with(csrf())).andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+
+        when(service.close(any(), eq(id))).thenThrow(new AlertRepository.ClosureForbidden(),
+                new AlertRepository.ClosureExpired(), new AlertApplicationService.NotFound());
+        mvc.perform(put("/v1/alerts/{id}/closure", id).with(jwt()).with(csrf()))
+                .andExpect(status().isForbidden());
+        mvc.perform(put("/v1/alerts/{id}/closure", id).with(jwt()).with(csrf()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("alert_already_expired"));
+        mvc.perform(put("/v1/alerts/{id}/closure", id).with(jwt()).with(csrf()))
+                .andExpect(status().isNotFound());
+    }
+    @Test void reputationIsPrivateAndRequiresAuthentication() throws Exception {
+        mvc.perform(get("/v1/me/reputation")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+        when(service.reputation(any())).thenReturn(new AlertApplicationService.Reputation(2));
+        mvc.perform(get("/v1/me/reputation").with(jwt()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store, private"))
+                .andExpect(jsonPath("$.confirmedAlerts").value(2));
     }
     @Test void unknownOrSuspendedAccountIsForbidden() throws Exception {
         when(service.list(any(),eq(20),isNull())).thenThrow(new AlertApplicationService.Forbidden());

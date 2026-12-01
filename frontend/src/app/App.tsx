@@ -17,6 +17,7 @@ import { createOfflineAccessStore, offlineRevocationKey, OFFLINE_ACCESS_WINDOW_M
 import './app.css';
 import './alert-feed.css';
 import { AlertCard } from '../alerts/AlertCard';
+import { CloseAlertAction } from '../alerts/AlertClosure';
 import { AlertDetailsDialog } from '../alerts/AlertDetailsDialog';
 import { NavigationIcon } from './NavigationIcon';
 import './workspace-shell.css';
@@ -26,6 +27,7 @@ import { MapControlStrip } from '../map/MapControlStrip';
 import { useDismissible } from './useDismissible';
 import { ModerationWorkspace } from './ModerationWorkspace';
 import { MyReportsHistory } from './MyReportsHistory';
+import { ProfileReputation } from './ProfileReputation';
 import { AlertSearchDisclosure } from './AlertSearchDisclosure';
 import { ConfirmationDialog, FeedbackProvider, useFeedback, type Confirmation } from './Feedback';
 
@@ -288,6 +290,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [listState, setListState] = useState<'loading' | 'ready' | 'error' | 'denied'>('loading');
   const [version, setVersion] = useState(0);
+  const [mapRevision, setMapRevision] = useState(0);
   const [sending, setSending] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const notify = useFeedback();
@@ -393,7 +396,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
   const mapQuery = useMapAlerts({
     enabled: activeSection === 'map' && browserOnline && !offlineMode && !usingCachedFeed,
     baseUrl, token: accessToken, transport, bounds: viewport, filters,
-    center: nearbyCenter, corridor, version, onDenied,
+    center: nearbyCenter, corridor, version: version + mapRevision, onDenied,
   });
   const generalQuery = !nearbyCenter && !corridor && !filters.category && !filters.severity && !filters.status;
   const uncertainSubmissionCount = pending?.filter(record => record.status === 'uncertain').length ?? 0;
@@ -742,8 +745,22 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         onOfflineSnapshot(null); onDenied(); setAlerts([]); setListState('denied');
         return;
       }
-      notify('error', 'No se pudo actualizar la confirmación. Revisa la conexión e inténtalo de nuevo.');
+      notify('error', error instanceof ApiError && error.status === 409
+        ? error.detail ?? 'La alerta ya no admite confirmaciones de vigencia.'
+        : 'No se pudo actualizar la confirmación. Revisa la conexión e inténtalo de nuevo.');
     }
+  }
+
+  function applyAlertLifecycle(updated: Alert) {
+    const removedFromFeed = filters.status !== undefined && filters.status !== updated.status;
+    if (removedFromFeed && alerts.some(alert => alert.id === updated.id)) {
+      feedGeneration.current++;
+      setLoadingMore(false);
+      setTotal(current => current === null ? null : Math.max(0, current - 1));
+    }
+    setAlerts(current => current.flatMap(alert => alert.id !== updated.id ? [alert] : removedFromFeed ? [] : [updated]));
+    setMapAlert(current => current?.alert.id === updated.id ? { ...current, alert: updated } : current);
+    setMapRevision(value => value + 1);
   }
 
   function searchNearby(event: FormEvent<HTMLFormElement>) {
@@ -846,7 +863,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
     const { alert: { id }, trigger } = mapAlert;
     requestAnimationFrame(() => {
       const marker = document.querySelector<HTMLElement>(`[data-alert-id="${CSS.escape(id)}"]`);
-      (trigger.isConnected ? trigger : marker)?.focus({ preventScroll: true });
+      (trigger.isConnected ? trigger : marker ?? document.getElementById('workspace-content'))?.focus({ preventScroll: true });
     });
   }
 
@@ -892,6 +909,9 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
       {activeSection === 'map' && selectedMapAlert && <AlertDetailsDialog onClose={closeMapAlert}>
         <AlertCard alert={selectedMapAlert} media={cardMedia}>
           {cardMedia && !selectedMapAlert.hidden && <ConfirmationControls alert={selectedMapAlert} change={changeConfirmation} />}
+          {cardMedia && profileRole === 'admin' && <CloseAlertAction alert={selectedMapAlert}
+            apiBaseUrl={cardMedia.baseUrl} accessToken={accessToken} transport={transport}
+            onChanged={applyAlertLifecycle} onDenied={onDenied} />}
         </AlertCard>
       </AlertDetailsDialog>}
       {activeSection === 'overview' && profileRole === 'admin' && <section className="overview-screen" aria-label="Resumen de actividad">
@@ -964,11 +984,13 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         confirm: () => { clearComposer(); composerDialog.current?.close(); },
       }} />}
     </div>
-      {activeSection === 'mine' && <section className="mine-screen panel"><MyReportsHistory apiBaseUrl={baseUrl} accessToken={accessToken} transport={transport} online={browserOnline && !offlineMode} revision={version} onDenied={onDenied} /><div className="section-heading pending-heading"><div><p className="eyebrow">Almacenamiento local</p><h2>Borradores y envíos pendientes</h2></div><span className="count-badge">{pending?.length ?? '—'}</span></div>{storageError && <p role="alert">No fue posible leer el almacenamiento local.</p>}{pending?.length === 0 && <p className="empty">No tienes borradores locales pendientes.</p>}{pending && pending.length > 0 && <><p className="hint">Los reportes guardados no se envían automáticamente al recuperar conexión. Revisa cada estado antes de reintentar.</p><ul className="pending-list">{pending.map(record => <PendingReport key={record.clientReportId} record={record} canSend={record.status === 'prepared' && browserOnline && !offlineMode && !usingCachedFeed} canRetryPhoto={record.status === 'accepted' && !!record.alertId && ['pending', 'uncertain', 'sending'].includes(record.photoStatus) && browserOnline && !offlineMode && !usingCachedFeed} sending={sending} send={() => sendPrepared(record.clientReportId)} retryPhoto={() => { if (record.alertId) void retryPhoto(record.clientReportId, record.alertId); }} confirmPublished={() => void confirmPublished(record.clientReportId)} />)}</ul></>}</section>}
+      {activeSection === 'mine' && <section className="mine-screen panel"><MyReportsHistory apiBaseUrl={baseUrl} accessToken={accessToken} transport={transport} online={browserOnline && !offlineMode} revision={version} onDenied={onDenied} onAlertChanged={applyAlertLifecycle} /><div className="section-heading pending-heading"><div><p className="eyebrow">Almacenamiento local</p><h2>Borradores y envíos pendientes</h2></div><span className="count-badge">{pending?.length ?? '—'}</span></div>{storageError && <p role="alert">No fue posible leer el almacenamiento local.</p>}{pending?.length === 0 && <p className="empty">No tienes borradores locales pendientes.</p>}{pending && pending.length > 0 && <><p className="hint">Los reportes guardados no se envían automáticamente al recuperar conexión. Revisa cada estado antes de reintentar.</p><ul className="pending-list">{pending.map(record => <PendingReport key={record.clientReportId} record={record} canSend={record.status === 'prepared' && browserOnline && !offlineMode && !usingCachedFeed} canRetryPhoto={record.status === 'accepted' && !!record.alertId && ['pending', 'uncertain', 'sending'].includes(record.photoStatus) && browserOnline && !offlineMode && !usingCachedFeed} sending={sending} send={() => sendPrepared(record.clientReportId)} retryPhoto={() => { if (record.alertId) void retryPhoto(record.clientReportId, record.alertId); }} confirmPublished={() => void confirmPublished(record.clientReportId)} />)}</ul></>}</section>}
       {activeSection === 'moderation' && profileRole === 'admin' && baseUrl &&
         <ModerationWorkspace apiBaseUrl={baseUrl} accessToken={accessToken} transport={transport} onDenied={onDenied}
           onDecision={() => setVersion(value => value + 1)} />}
-      {activeSection === 'profile' && <section className="profile-screen panel"><div className="profile-intro"><span className="avatar avatar-large">{profileAlias.slice(0, 1).toUpperCase()}</span><div><p className="eyebrow">Cuenta TransporMap</p><h2>{profileAlias}</h2><p>{profileRole === 'admin' ? 'Administrador y moderador' : 'Transportista registrado'}</p></div></div><ProfileSettings session={session} profile={profile} apiBaseUrl={apiBaseUrl} onSaved={onProfileSaved} onDenied={onDenied} /><div className="profile-facts"><div><span>Sesión</span><strong>Autenticada</strong></div><div><span>Estado de red</span><strong>{browserOnline && !offlineMode ? 'En línea' : 'Consulta offline'}</strong></div><div><span>Datos de demo</span><strong>Sintéticos</strong></div></div><button type="button" className="secondary" onClick={onRevalidate}>Revalidar acceso</button></section>}
+      {activeSection === 'profile' && <section className="profile-screen panel"><div className="profile-intro"><span className="avatar avatar-large">{profileAlias.slice(0, 1).toUpperCase()}</span><div><p className="eyebrow">Cuenta TransporMap</p><h2>{profileAlias}</h2><p>{profileRole === 'admin' ? 'Administrador y moderador' : 'Transportista registrado'}</p></div></div><ProfileSettings session={session} profile={profile} apiBaseUrl={apiBaseUrl} onSaved={onProfileSaved} onDenied={onDenied} />
+        <ProfileReputation apiBaseUrl={baseUrl} accessToken={accessToken} transport={transport} online={browserOnline && !offlineMode} onDenied={onDenied} />
+        <div className="profile-facts"><div><span>Sesión</span><strong>Autenticada</strong></div><div><span>Estado de red</span><strong>{browserOnline && !offlineMode ? 'En línea' : 'Consulta offline'}</strong></div><div><span>Datos de demo</span><strong>Sintéticos</strong></div></div><button type="button" className="secondary" onClick={onRevalidate}>Revalidar acceso</button></section>}
     </div>
   </div>;
 }

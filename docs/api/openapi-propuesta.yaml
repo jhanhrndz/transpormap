@@ -109,6 +109,29 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
+  /me/reputation:
+    get:
+      operationId: getMyReputation
+      tags: [Cuenta]
+      summary: Consultar la reputación de la cuenta autenticada
+      description: >-
+        Cuenta las publicaciones propias visibles con al menos una confirmación
+        de vigencia de otra cuenta. Cada publicación aporta como máximo una unidad.
+      responses:
+        '200':
+          description: Conteo privado de alertas confirmadas
+          headers:
+            Cache-Control: { schema: { type: string, example: 'no-store, private' } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [confirmedAlerts]
+                properties:
+                  confirmedAlerts: { type: integer, format: int64, minimum: 0 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /me/provision:
     post:
       operationId: provisionMyProfile
@@ -552,13 +575,16 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-  /alerts/{alertId}/close:
+  /alerts/{alertId}/closure:
     parameters:
       - { $ref: '#/components/parameters/AlertId' }
-    post:
+    put:
       operationId: closeAlert
       tags: [Alertas]
       summary: Cerrar alerta como autor o administrador
+      description: >-
+        Cierra una publicación visible antes de que venza. Repetir la operación
+        conserva la fecha y el motivo del primer cierre.
       responses:
         '200':
           description: Estado de cierre confirmado
@@ -568,7 +594,12 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409':
+          description: La alerta venció sin un cierre manual
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /alerts/{alertId}/confirmation:
     parameters:
       - { $ref: '#/components/parameters/AlertId' }
@@ -1311,7 +1342,9 @@ components:
         stillActiveCount: { type: integer, minimum: 0 }
         noLongerActiveCount: { type: integer, minimum: 0 }
         latestConfirmationAt: { type: [string, 'null'], format: date-time }
-        closureReason: { type: [string, 'null'] }
+        closureReason:
+          enum: [author_closed, admin_closed, null]
+          description: Motivo del cierre manual. Los cierres históricos pueden carecer de motivo.
         isAuthor: { type: boolean }
         myConfirmation:
           oneOf:

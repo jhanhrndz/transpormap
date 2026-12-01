@@ -44,6 +44,12 @@ class JpaAccountRepository implements AccountRepository {
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<Account> lockActive(UUID id) {
+        return rows.findByIdAndState(id, ACTIVE).map(AccountEntity::view);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public Optional<LoginAccount> findLogin(String normalizedEmail) {
         return rows.findLoginByEmail(normalizedEmail)

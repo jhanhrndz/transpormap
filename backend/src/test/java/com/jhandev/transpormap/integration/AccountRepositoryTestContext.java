@@ -5,6 +5,7 @@ import com.jhandev.transpormap.alert.persistence.AlertRepository;
 import com.jhandev.transpormap.alert.persistence.PostgisDialect;
 import com.jhandev.transpormap.moderation.ModerationRepository;
 import jakarta.persistence.EntityManagerFactory;
+import java.time.Clock;
 import java.util.Map;
 import javax.sql.DataSource;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -27,11 +28,16 @@ final class AccountRepositoryTestContext {
     }
 
     static AnnotationConfigApplicationContext open(DataSource source, int quota) {
+        return open(source, quota, Clock.systemUTC());
+    }
+
+    static AnnotationConfigApplicationContext open(DataSource source, int quota, Clock clock) {
         var context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(
                 new MapPropertySource("account-test", Map.of("transpormap.auth.local.enabled", "true",
                         "transpormap.api.enabled", "true", "transpormap.alerts.max-per-account-per-hour", quota)));
         context.registerBean(DataSource.class, () -> source);
+        context.registerBean(Clock.class, () -> clock);
         context.register(JpaConfig.class);
         context.refresh();
         return context;

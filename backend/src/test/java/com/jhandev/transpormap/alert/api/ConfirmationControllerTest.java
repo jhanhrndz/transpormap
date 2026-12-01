@@ -7,7 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.jhandev.transpormap.alert.ConfirmationRules;
-import com.jhandev.transpormap.alert.persistence.JdbcConfirmationRepository;
+import com.jhandev.transpormap.alert.persistence.ConfirmationRepository;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.Optional;
@@ -61,8 +61,8 @@ class ConfirmationControllerTest {
     }
     @Test void ownConfirmationIsPrivateAndCanBeAbsent() throws Exception {
         var at=Instant.parse("2026-01-01T12:00:00Z");
-        when(service.findMine(any(),eq(ID))).thenReturn(new JdbcConfirmationRepository.Mine(true,Optional.empty()),
-                new JdbcConfirmationRepository.Mine(false,Optional.of(new ConfirmationRules.Confirmation(ConfirmationRules.Choice.NO_LONGER_ACTIVE,at))));
+        when(service.findMine(any(),eq(ID))).thenReturn(new ConfirmationRepository.Mine(true,Optional.empty()),
+                new ConfirmationRepository.Mine(false,Optional.of(new ConfirmationRules.Confirmation(ConfirmationRules.Choice.NO_LONGER_ACTIVE,at))));
         mvc.perform(get("/v1/alerts/"+ID+"/confirmation/me").with(jwt()))
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control","private, no-store"))
                 .andExpect(content().json("{\"confirmation\":null,\"isAuthor\":true}"));
@@ -79,10 +79,10 @@ class ConfirmationControllerTest {
     }
 
     @Test void suspendedAccountAndUnavailableAlertAreNotExposed() throws Exception {
-        when(service.put(any(),eq(ID),any())).thenThrow(new JdbcConfirmationRepository.Forbidden());
+        when(service.put(any(),eq(ID),any())).thenThrow(new ConfirmationRepository.Forbidden());
         mvc.perform(put("/v1/alerts/"+ID+"/confirmation").with(jwt()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"value\":\"still_active\"}")).andExpect(status().isForbidden());
-        doThrow(new JdbcConfirmationRepository.NotFound()).when(service).delete(any(),eq(ID));
+        doThrow(new ConfirmationRepository.NotFound()).when(service).delete(any(),eq(ID));
         mvc.perform(delete("/v1/alerts/"+ID+"/confirmation").with(jwt())).andExpect(status().isNotFound());
     }
 }

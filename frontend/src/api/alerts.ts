@@ -10,6 +10,7 @@ export type Alert = {
   severity?: string;
   observedAt: string;
   status: string;
+  closureReason?: string | null;
   authorAlias: string;
   photoStatus?: 'none' | 'pending' | 'available' | 'rejected';
   location?: { latitude: number; longitude: number };
@@ -212,11 +213,12 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
       let detail: string | undefined;
       let currentState: string | undefined;
       const isLocationError = response.status === 400 && path === '/v1/alerts' && init.method === 'POST';
-      const isModerationConflict = response.status === 409 && path.startsWith('/v1/admin/moderation/');
-      if ((isLocationError || isModerationConflict) && response.headers.get('Content-Type')?.includes('application/problem+json')) {
+      const isStateConflict = response.status === 409 && (path.startsWith('/v1/admin/moderation/')
+        || /\/v1\/alerts\/[^/]+\/(?:closure|confirmation)$/.test(path));
+      if ((isLocationError || isStateConflict) && response.headers.get('Content-Type')?.includes('application/problem+json')) {
         const problem = await response.json().catch(() => null);
         if (isLocationError && problem?.code === 'location_outside_colombia') code = problem.code;
-        if (isModerationConflict) {
+        if (isStateConflict) {
           if (typeof problem?.code === 'string') code = problem.code;
           if (typeof problem?.detail === 'string') detail = problem.detail;
           if (typeof problem?.currentState === 'string') currentState = problem.currentState;
@@ -286,6 +288,20 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
       const result = await request(token, {}, undefined, `/v1/alerts/${encodeURIComponent(alertId)}`);
       if (!isValidCreatedAlert(result) || (result as Alert).id !== alertId) throw new Error('La alerta recibida no es válida.');
       return result as Alert;
+    },
+    async closeAlert(token: string, alertId: string): Promise<Alert> {
+      const result = await request(token, { method: 'PUT' }, undefined, `/v1/alerts/${encodeURIComponent(alertId)}/closure`) as Alert;
+      if (!isValidCreatedAlert(result) || result.id !== alertId || result.status !== 'closed' ||
+          (result.closureReason !== 'author_closed' && result.closureReason !== 'admin_closed')) {
+        throw new Error('El cierre de la alerta no es válido.');
+      }
+      return result;
+    },
+    async reputation(token: string, signal?: AbortSignal): Promise<number> {
+      const result = await request(token, { signal }, undefined, '/v1/me/reputation') as { confirmedAlerts?: unknown } | null;
+      const count = result?.confirmedAlerts;
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) throw new Error('La reputación recibida no es válida.');
+      return count;
     },
     async nearby(token: string, center: { latitude: number; longitude: number }, cursor?: string, filters: AlertFilters = {}): Promise<AlertPage> {
       if (!validLocation(center)) throw new Error('Las coordenadas no son válidas.');
