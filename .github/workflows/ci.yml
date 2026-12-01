@@ -2,9 +2,9 @@ name: Integración continua
 
 on:
   push:
-    branches: [devlop]
+    branches: [main]
   pull_request:
-    branches: [devlop]
+    branches: [main]
 
 permissions:
   contents: read
