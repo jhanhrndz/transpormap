@@ -1,6 +1,21 @@
 .authenticated-shell .map-viewport { height: calc(100svh - 7rem); }
 .authenticated-shell .map-viewport, .map-screen .alert-map { background: var(--cabina-ground); }
 .alert-map-outline { fill: var(--cabina-control-line); stroke: var(--cabina-control-line); }
+.map-nearby-guide, .map-corridor-guide {
+  stroke: var(--cabina-primary);
+  filter: drop-shadow(0 0 1px var(--cabina-primary-ink));
+}
+.map-nearby-guide { fill: var(--cabina-primary); fill-opacity: .13; }
+.map-corridor-endpoint {
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--cabina-brand-text);
+  border-radius: 50%;
+  background: var(--cabina-surface);
+  color: var(--cabina-brand-text);
+  font-size: .75rem;
+  font-weight: 700;
+}
 .alert-map-pin.pin-high { --pin-color: var(--negative); }
 .alert-map-pin.pin-medium { --pin-color: var(--warning); }
 .alert-map-pin.pin-low { --pin-color: var(--positive); }

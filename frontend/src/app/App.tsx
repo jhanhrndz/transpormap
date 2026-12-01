@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { createAlertsApi, ApiError, type Alert, type AlertBounds, type AlertCorridor, type AlertFilters, type Profile } from '../api/alerts';
+import { createAlertsApi, ApiError, NEARBY_RADIUS_METERS, type Alert, type AlertBounds, type AlertCorridor, type AlertFilters, type Profile } from '../api/alerts';
 import { prepareAlert, type AlertDraft } from '../alerts/prepareAlert';
 import { createSubmissionStore, type StoredSubmission } from '../alerts/submissionStore';
 import { createBrowserSubmissionLock } from '../alerts/submissionLock';
@@ -12,7 +12,7 @@ import { AlertMap } from '../map/AlertMap';
 import { CorridorSearch } from '../map/CorridorSearch';
 import { useMapAlerts } from '../map/useMapAlerts';
 import { AlertLocationPicker, type LocationPoint } from '../map/AlertLocationPicker';
-import { colombiaExtent, devicePosition, withinColombiaOutline } from '../map/mapLocation';
+import { devicePosition, withinColombiaOutline, type MapViewTarget } from '../map/mapLocation';
 import { createOfflineAccessStore, offlineRevocationKey, OFFLINE_ACCESS_WINDOW_MS, type OfflineSnapshot } from '../offline/offlineAccess';
 import './app.css';
 import './alert-feed.css';
@@ -298,10 +298,11 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [total, setTotal] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [nearbyCenter, setNearbyCenter] = useState<{ latitude: number; longitude: number } | null>(null);
-  const [corridor, setCorridor] = useState<AlertCorridor | null>(null);
   const [viewport, setViewport] = useState<AlertBounds | null>(null);
-  const [viewTarget, setViewTarget] = useState<readonly LocationPoint[] | null>(null);
+  const [viewTarget, setViewTarget] = useState<MapViewTarget | null>(null);
+  const nearbyCenter = viewTarget?.kind === 'nearby' ? viewTarget.center : null;
+  const corridor = viewTarget?.kind === 'corridor' ? viewTarget.corridor : null;
+  const searchScope = nearbyCenter ? `Radio de ${NEARBY_RADIUS_METERS / 1000} km` : corridor ? 'Corredor A–B' : null;
 
 
 
@@ -753,16 +754,25 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
     const longitude = Number(values.get('longitude'));
     if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) return;
     feedGeneration.current++;
-    setNearbyCenter({ latitude, longitude });
-    setCorridor(null);
-    setViewTarget([{ latitude, longitude }]);
+    setViewTarget({ kind: 'nearby', center: { latitude, longitude } });
+    closeMapSearch(event.currentTarget);
   }
 
-  function searchCorridor(value: AlertCorridor) {
+  function searchCorridor(value: AlertCorridor, form: HTMLFormElement) {
+    if (value.start.latitude === value.end.latitude && value.start.longitude === value.end.longitude) {
+      notify('error', 'Elige dos puntos distintos para buscar en el corredor A–B.');
+      return;
+    }
     feedGeneration.current++;
-    setNearbyCenter(null);
-    setCorridor(value);
-    setViewTarget([value.start, value.end]);
+    setViewTarget({ kind: 'corridor', corridor: value });
+    closeMapSearch(form);
+  }
+
+  function closeMapSearch(action: HTMLElement) {
+    const disclosure = action.closest<HTMLDetailsElement>('details.map-search-tools');
+    if (!disclosure) return;
+    disclosure.open = false;
+    disclosure.querySelector('summary')?.focus({ preventScroll: true });
   }
 
   function updateFilter(key: keyof AlertFilters, value: string) {
@@ -813,7 +823,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
   const searchTools = <>
     {cachedMap ? <p className="hint">Las búsquedas por ubicación requieren conexión.</p> : <>
       <form onSubmit={searchNearby} className="nearby-form">
-        <p>Busca alertas en un radio de 20 km.</p>
+        <p>Busca alertas en un radio de {NEARBY_RADIUS_METERS / 1000} km.</p>
         <button type="button" className="secondary" onClick={locateSearch} disabled={locatingSearch}>{locatingSearch ? 'Obteniendo ubicación…' : 'Usar mi ubicación'}</button>
         <div className="field-pair">
           <label>Latitud<input ref={searchLatitude} name="latitude" type="number" min="-90" max="90" step="any" required /></label>
@@ -822,11 +832,10 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         <button type="submit" className="secondary" disabled={locatingSearch}>Buscar alertas cercanas</button>
       </form>
       <CorridorSearch onSearch={searchCorridor} />
-      {(nearbyCenter || corridor) && <button type="button" className="secondary" onClick={() => {
+      {(nearbyCenter || corridor) && <button type="button" className="secondary" onClick={event => {
         feedGeneration.current++;
-        setNearbyCenter(null);
-        setCorridor(null);
-        setViewTarget(colombiaExtent);
+        setViewTarget({ kind: 'colombia' });
+        closeMapSearch(event.currentTarget);
       }}>Quitar búsqueda</button>}
     </>}
   </>;
@@ -865,7 +874,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         <div className="map-viewport">
           <div className="map-upper-controls">
             <MapControlStrip onPublish={() => void openComposer()}
-              summary={`${visibleCount ?? '—'} ${visibleCount === 1 ? 'alerta en esta zona' : 'alertas en esta zona'}${mapQuery.result?.truncated && !cachedMap ? ' · Acerca el mapa para ver más' : ''}`}>
+              summary={`${visibleCount ?? '—'} ${visibleCount === 1 ? 'alerta en esta zona' : 'alertas en esta zona'}${searchScope && !cachedMap ? ` · ${searchScope}` : ''}${mapQuery.result?.truncated && !cachedMap ? ' · Acerca el mapa para ver más' : ''}`}>
               <AlertFilterFields filters={filters} disabled={cachedMap} map update={updateFilter} />
             </MapControlStrip>
             {(offlineMode || usingCachedFeed) && <aside className="offline-notice map-offline-notice" role="status"><strong>Mapa con el último listado guardado</strong><p>La cartografía requiere conexión. Los pines muestran la última información disponible en este dispositivo.</p><button className="secondary" type="button" onClick={onRevalidate}>Revalidar conexión</button></aside>}
@@ -873,7 +882,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         <AlertSearchDisclosure map>{searchTools}</AlertSearchDisclosure>
         {!cachedMap && !mapQuery.result && mapQuery.state === 'loading' && <p className="map-state" role="status">Cargando alertas para el mapa…</p>}
         {!cachedMap && mapQuery.state === 'error' && <p className="map-state" role="alert">No se pudieron cargar alertas. Revisa la conexión o consulta Alertas.</p>}
-        <AlertMap alerts={visibleMapAlerts} viewTarget={viewTarget} onViewCenter={center => { mapCenter.current = center; }} onViewport={setViewport}
+        <AlertMap alerts={visibleMapAlerts} viewTarget={cachedMap ? null : viewTarget} onViewCenter={center => { mapCenter.current = center; }} onViewport={setViewport}
           onOpenAlert={(id, trigger) => {
             const alert = visibleMapAlerts.find(item => item.id === id);
             if (alert) setMapAlert({ alert, trigger });
@@ -897,13 +906,13 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         <button type="button" className="cabina-button" onClick={() => setVersion(value => value + 1)} disabled={offlineMode || usingCachedFeed || !browserOnline || listState === 'loading' || loadingMore}>Actualizar</button>
         <div className="feed-query" aria-live="polite"><h3>Resumen de la consulta</h3>
           <p>{listState === 'loading' ? 'Consultando alertas…' : listState === 'error' ? 'Consulta no disponible' : <><strong>{displayedAlerts.length}</strong> {displayedAlerts.length === 1 ? 'alerta cargada' : 'alertas cargadas'}{total !== null && !usingCachedFeed ? ' de ' + total : ''}{nextCursor ? ' · Hay más resultados' : ''}{usingCachedFeed ? ' · Consulta guardada' : ''}</>}</p>
-          {nearbyCenter && <p>Cercanía · radio de 20 km</p>}
+          {searchScope && !usingCachedFeed && <p>Total de la búsqueda · {searchScope}</p>}
         </div>
       </>}>
         {(offlineMode || usingCachedFeed) && <aside className="offline-notice" role="status"><strong>Consulta offline de solo lectura</strong><p>{offlineSnapshot?.alertsCachedAt ? `Estas alertas se guardaron para tu cuenta el ${new Date(offlineSnapshot.alertsCachedAt).toLocaleString()}.` : 'No había un listado general disponible para guardar.'} La sesión se validó en línea el {offlineSnapshot?.validatedAt ? new Date(offlineSnapshot.validatedAt).toLocaleString() : 'en una fecha anterior'}. La sesión offline vence siete días después de esa validación.</p><p>Sin conexión no se actualizan confirmaciones ni se consultan alertas por cercanía.</p><button className="secondary" type="button" onClick={onRevalidate}>Revalidar conexión</button></aside>}
         {listState === 'loading' && <p role="status">Consultando alertas…</p>}
         {listState === 'error' && <p role="alert">No fue posible consultar las alertas. Revisa tu conexión e intenta actualizar.</p>}
-        {listState === 'ready' && displayedAlerts.length === 0 && <p className="empty">{nearbyCenter ? 'No hay alertas en esta zona.' : 'Todavía no hay alertas disponibles.'}</p>}
+        {listState === 'ready' && displayedAlerts.length === 0 && <p className="empty">{searchScope ? 'No hay alertas en esta búsqueda.' : 'Todavía no hay alertas disponibles.'}</p>}
         {listState === 'ready' && displayedAlerts.length > 0 && <ul className="alert-list">{displayedAlerts.map(alert => <li key={alert.id} data-feed-alert={alert.id}>
           <AlertCard alert={alert} media={cardMedia}>
             {cardMedia && !alert.hidden && <>

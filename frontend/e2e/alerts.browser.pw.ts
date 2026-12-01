@@ -316,24 +316,33 @@ test('retains manual location when geolocation throws synchronously', async ({ p
 });
 
 test('searches nearby only on explicit action and restores the general list', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   let searches = 0;
   await page.route('**/v1/alerts', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/v1/alerts/map', route => {
     if (!route.request().postDataJSON().center) return route.fallback();
     searches++;
-    expect(route.request().postDataJSON()).toMatchObject({ center: { latitude: 10, longitude: -74 } });
+    const { bounds } = route.request().postDataJSON();
+    expect(bounds.west).toBeLessThan(-74.18);
+    expect(bounds.east).toBeGreaterThan(-73.82);
+    expect(route.request().postDataJSON()).toMatchObject({ center: { latitude: 10, longitude: -74 }, radiusMeters: 20_000 });
     return route.fulfill({ json: { items: [{ id: 'near', title: 'Cercana', description: 'Descripción sintética', category: 'poor_road', observedAt: '2026-01-02T14:30:00Z', authorAlias: 'Conductor', status: 'active', location: { latitude: 10, longitude: -74 } }], total: 1, truncated: false } });
   });
   await page.goto('/e2e/alerts-fixture.html#map');
+  await page.locator('.alert-map .leaflet-control-zoom-in').waitFor();
   await page.getByText('Buscar por cercanía o trayecto').click();
   await page.locator('.nearby-form').first().getByLabel('Latitud').fill('10');
   await page.locator('.nearby-form').first().getByLabel('Longitud').fill('-74');
   expect(searches).toBe(0);
   await page.getByRole('button', { name: 'Buscar alertas cercanas' }).click();
   await expect(page.locator('[data-alert-id="near"]')).toBeVisible();
+  await expect(page.locator('.map-nearby-guide')).toBeVisible();
   expect(searches).toBe(1);
+  await expect(page.getByText('Buscar por cercanía o trayecto')).toBeFocused();
+  await page.getByText('Buscar por cercanía o trayecto').click();
   await page.getByRole('button', { name: 'Quitar búsqueda' }).click();
   await expect(page.locator('[data-alert-id="near"]')).toHaveCount(0);
+  await expect(page.locator('.map-nearby-guide')).toHaveCount(0);
 });
 
 test('can fill the nearby center from GPS without performing a search', async ({ page }) => {

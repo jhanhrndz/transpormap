@@ -4,8 +4,9 @@ import java.util.Set;
 
 public record AlertSearch(Bounds bounds, GeoPoint center, Corridor corridor, String category, String severity, String status, int radiusMeters) {
     public static final Bounds WORLD = new Bounds(-90, -180, 90, 180);
+    public static final int DEFAULT_RADIUS_METERS = 20_000;
     public AlertSearch(Bounds bounds, GeoPoint center, Corridor corridor, String category, String severity, String status) {
-        this(bounds, center, corridor, category, severity, status, 20_000);
+        this(bounds, center, corridor, category, severity, status, DEFAULT_RADIUS_METERS);
     }
     private static final Set<String> CATEGORIES=Set.of("poor_road","full_closure","partial_closure","accident","landslide_flood","roadworks","freight_restriction");
     private static final Set<String> SEVERITIES=Set.of("low","medium","high","unknown");

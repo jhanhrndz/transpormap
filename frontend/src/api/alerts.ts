@@ -22,6 +22,8 @@ export type Alert = {
 export type AlertPage = { items: Alert[]; nextCursor?: string | null; total?: number };
 export type AlertFilters = { category?: string; severity?: string; status?: string };
 export type AlertPoint = NonNullable<Alert['location']>;
+export const NEARBY_RADIUS_METERS = 20_000;
+export const CORRIDOR_BUFFER_METERS = 1_000;
 export type AlertBounds = { south: number; west: number; north: number; east: number };
 export type AlertCorridor = { start: AlertPoint; end: AlertPoint };
 export type MapAlerts = { items: Alert[]; total: number; truncated: boolean };
@@ -287,7 +289,7 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
     },
     async nearby(token: string, center: { latitude: number; longitude: number }, cursor?: string, filters: AlertFilters = {}): Promise<AlertPage> {
       if (!validLocation(center)) throw new Error('Las coordenadas no son válidas.');
-      const body = { center, radiusMeters: 20000, limit: 25, ...(cursor ? { cursor } : {}), ...filters };
+      const body = { center, radiusMeters: NEARBY_RADIUS_METERS, limit: 25, ...(cursor ? { cursor } : {}), ...filters };
       return pageOf(await request(token, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }, undefined, '/v1/alerts/nearby'));
     },
     async corridor(token: string, corridor: AlertCorridor, cursor?: string, filters: AlertFilters = {}): Promise<AlertPage> {
@@ -295,7 +297,8 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
         headers: { 'Content-Type': 'application/json' } }, undefined, '/v1/alerts/corridor'));
     },
     async map(token: string, bounds: AlertBounds, filters: AlertFilters, location: { center?: AlertPoint; corridor?: AlertCorridor }, signal?: AbortSignal): Promise<MapAlerts> {
-      const result = await request(token, { method: 'POST', body: JSON.stringify({ bounds, ...filters, ...location }),
+      const radius = location.center ? { radiusMeters: NEARBY_RADIUS_METERS } : {};
+      const result = await request(token, { method: 'POST', body: JSON.stringify({ bounds, ...filters, ...location, ...radius }),
         headers: { 'Content-Type': 'application/json' }, signal }, undefined, '/v1/alerts/map');
       const page = pageOf(result);
       if (page.total === undefined || !('truncated' in (result as object)) || typeof (result as MapAlerts).truncated !== 'boolean') {

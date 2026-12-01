@@ -7,6 +7,7 @@ TransporMap es la refactorización del proyecto Java de escritorio original para
 ## Capacidades actuales
 
 - React y TypeScript con temas claro y oscuro, mapa con filtros por tipo, severidad y vigencia, búsquedas por cercanía y corredor A–B, detalle por pin, feed y perfil. El detalle conserva el foco cuando la consulta del mapa se actualiza.
+- PostGIS consulta un radio de 20 km por defecto para cercanía y hasta 1 km a cada lado del segmento A–B para corredor. El corredor representa la distancia al segmento entre los puntos elegidos. El mapa cuenta los resultados dentro de la vista y el feed cuenta toda la búsqueda.
 - Publicación con pin, referencia opcional y foto. Las confirmaciones comunitarias actualizan la tarjeta. Los resultados aparecen en avisos que se pueden cerrar y que hacen pausa al enfocarlos o al pasar el ratón.
 - «Mis reportes» consulta el historial de la cuenta en PostgreSQL, incluidas alertas activas, vencidas y cerradas. Se pagina por fecha de recepción e identificador y funciona de forma independiente de los filtros del feed.
 - Panel ADMIN con cola de reportes, alertas ocultas, cuentas suspendidas e historial. La búsqueda y los indicadores consultan PostgreSQL. Ocultar retira la alerta de la vista del transportista. Suspender impide el acceso y revoca las sesiones de la cuenta. Una reversión agrega una decisión enlazada al historial.

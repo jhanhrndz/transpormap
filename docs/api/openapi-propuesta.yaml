@@ -400,10 +400,9 @@ paths:
         y proxies no deben registrar cuerpos ni coordenadas en logs, telemetría o
         referencias, y deben impedir cachés compartidas. HTTPS y POST no impiden por
         sí mismos la exposición a un proveedor o un proxy configurado incorrectamente.
-        Implementación parcial: solo alertas activas visibles; status distinto de
-        active se rechaza con 400. Los cursores Base64 no están firmados ni cifrados,
-        no se vinculan a una cuenta ni crean una instantánea consistente. Son anclas
-        de paginación, no mecanismos de autorización o confidencialidad.
+        PostGIS mide la distancia geodésica en metros. Si se omite status, se devuelven
+        alertas visibles de cualquier estado. El cursor está vinculado al centro, al
+        radio y a los filtros. Cada página aplica los permisos de la cuenta solicitante.
       requestBody:
         required: true
         content:
@@ -417,11 +416,11 @@ paths:
                 category: { $ref: '#/components/schemas/Category' }
                 status: { type: string, enum: [active, expired, closed] }
                 severity: { type: string, enum: [low, medium, high, unknown] }
-                cursor: { type: string }
+                cursor: { type: string, description: Continuación para el mismo centro, radio y filtros }
                 limit: { type: integer, minimum: 1, maximum: 100, default: 25 }
       responses:
         '200':
-          description: Resultados de cercanía, no de ruta
+          description: Página de alertas cercanas y total para la consulta
           headers:
             Cache-Control:
               description: No almacenar en cachés compartidas ni del navegador esta respuesta contextual.
@@ -432,60 +431,110 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '503': { description: Servicio temporalmente no disponible }
-  /routes/alerts:
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /alerts/corridor:
     post:
-      operationId: findRouteAlerts
+      operationId: findCorridorAlerts
       tags: [Geografía]
-      summary: Calcular ruta A–B y consultar alertas próximas
+      summary: Consultar alertas cerca del tramo entre dos puntos
       description: >-
-        Propuesta inicial de un trayecto. Si no se obtiene una ruta, el cliente
-        ofrece consulta de cercanía indicando el cambio. No certifica aptitud para carga.
+        PostGIS selecciona alertas hasta a 1000 metros del segmento geodésico entre
+        dos puntos distintos. El segmento no sigue la red de carreteras. Si se
+        omite status, se devuelven alertas visibles de cualquier estado.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [origin, destination]
+              required: [start, end]
               properties:
-                origin: { $ref: '#/components/schemas/Point' }
-                destination: { $ref: '#/components/schemas/Point' }
-                corridorMeters: { type: integer, minimum: 1, default: 1000 }
+                start: { $ref: '#/components/schemas/Point' }
+                end: { $ref: '#/components/schemas/Point' }
                 category: { $ref: '#/components/schemas/Category' }
                 status: { type: string, enum: [active, expired, closed] }
                 severity: { type: string, enum: [low, medium, high, unknown] }
-                cursor: { type: string, description: Continuación vinculada a ruta y filtros }
+                cursor: { type: string, description: Continuación para los mismos extremos y filtros }
                 limit: { type: integer, minimum: 1, maximum: 100, default: 25 }
       responses:
         '200':
-          description: Ruta seleccionada y alertas asociadas
+          description: Página de alertas en el corredor y total para la consulta
+          headers:
+            Cache-Control:
+              schema: { type: string, example: 'private, no-store' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /alerts/map:
+    post:
+      operationId: findMapAlerts
+      tags: [Geografía]
+      summary: Consultar alertas dentro de la vista del mapa
+      description: >-
+        PostGIS incluye los bordes del rectángulo. El mapa aplica los filtros del feed
+        dentro de esa vista y admite, como máximo, un filtro geográfico entre cercanía
+        y corredor. Devuelve hasta 500 marcadores y el total de resultados.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bounds]
+              properties:
+                bounds:
+                  type: object
+                  description: Rectángulo WGS84. south < north y west < east.
+                  required: [south, west, north, east]
+                  properties:
+                    south: { type: number, minimum: -90, maximum: 90 }
+                    north: { type: number, minimum: -90, maximum: 90 }
+                    west: { type: number, minimum: -180, maximum: 180 }
+                    east: { type: number, minimum: -180, maximum: 180 }
+                category: { $ref: '#/components/schemas/Category' }
+                status: { type: string, enum: [active, expired, closed] }
+                severity: { type: string, enum: [low, medium, high, unknown] }
+                center: { $ref: '#/components/schemas/Point' }
+                radiusMeters:
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+                  default: 20000
+                  description: Radio geodésico aplicado si se indica center.
+                corridor:
+                  type: object
+                  description: Dos extremos distintos con 1000 metros de margen.
+                  required: [start, end]
+                  properties:
+                    start: { $ref: '#/components/schemas/Point' }
+                    end: { $ref: '#/components/schemas/Point' }
+              not:
+                required: [center, corridor]
+      responses:
+        '200':
+          description: Marcadores y total dentro de la vista
+          headers:
+            Cache-Control:
+              schema: { type: string, example: 'private, no-store' }
           content:
             application/json:
               schema:
                 type: object
-                required: [geometry, alerts, complete]
+                required: [items, total, truncated]
                 properties:
-                  geometry:
-                    type: object
-                    description: GeoJSON LineString; restricciones y validación a detallar
-                    required: [type, coordinates]
-                    properties:
-                      type: { const: LineString }
-                      coordinates:
-                        type: array
-                        items:
-                          type: array
-                          minItems: 2
-                          maxItems: 2
-                          items: { type: number }
-                  alerts:
+                  items:
                     type: array
+                    maxItems: 500
                     items: { $ref: '#/components/schemas/Alert' }
-                  nextCursor: { type: [string, 'null'] }
-                  complete: { type: boolean, description: Verdadero solo en la última página si se procesó la ruta sin errores }
+                  total: { type: integer, minimum: 0 }
+                  truncated: { type: boolean, description: Hay más resultados que marcadores devueltos. }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /alerts/{alertId}:
     parameters:

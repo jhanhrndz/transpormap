@@ -22,7 +22,7 @@ public class NearbyAlertService {
     }
     public AlertApplicationService.Page find(Jwt jwt,Query query) throws SQLException {
         if (query == null || query.center()==null) throw new IllegalArgumentException("Centro obligatorio");
-        int radius=query.radiusMeters()==null ? 20000 : query.radiusMeters();
+        int radius=query.radiusMeters()==null ? AlertSearch.DEFAULT_RADIUS_METERS : query.radiusMeters();
         int limit=query.limit()==null ? 25 : query.limit();
         if(limit<1 || limit>100) {
             throw new IllegalArgumentException("Filtro de cercanía no disponible o inválido");

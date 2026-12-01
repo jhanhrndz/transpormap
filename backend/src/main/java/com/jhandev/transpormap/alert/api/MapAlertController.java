@@ -26,13 +26,14 @@ public class MapAlertController {
         AlertSearch.Corridor toDomain() { return new AlertSearch.Corridor(start.toDomain(),end.toDomain()); }
     }
     public record Request(@NotNull @Valid Bounds bounds,String category,String severity,String status,
-            @Valid PointRequest center,@Valid Corridor corridor) {}
+            @Valid PointRequest center,@Valid Corridor corridor,Integer radiusMeters) {}
     private final MapAlertService service;
     public MapAlertController(MapAlertService service) { this.service=service; }
     @PostMapping
     public ResponseEntity<MapAlertService.MapResponse> map(@AuthenticationPrincipal Jwt jwt,@Valid @RequestBody Request request) throws SQLException {
+        int radius = request.radiusMeters() == null ? AlertSearch.DEFAULT_RADIUS_METERS : request.radiusMeters();
         var search=new AlertSearch(request.bounds().toDomain(),request.center()==null?null:request.center().toDomain(),
-                request.corridor()==null?null:request.corridor().toDomain(),request.category(),request.severity(),request.status());
+                request.corridor()==null?null:request.corridor().toDomain(),request.category(),request.severity(),request.status(),radius);
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL,"private, no-store").body(service.map(jwt,search));
     }
     @ExceptionHandler({AlertApplicationService.Forbidden.class,AlertRepository.Unavailable.class})

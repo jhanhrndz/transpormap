@@ -46,4 +46,18 @@ class MapAlertControllerTest {
                 .andExpect(status().isUnauthorized());
         verifyNoInteractions(service);
     }
+
+    @Test void forwardsTheNearbyRadiusAndRejectsAnOutOfRangeValue() throws Exception {
+        when(service.map(any(),any())).thenReturn(new MapAlertService.MapResponse(List.of(),0,false));
+        String query = """
+                {"bounds":{"south":-5,"west":-80,"north":13,"east":-66},
+                 "center":{"latitude":4.7,"longitude":-74.1},"radiusMeters":%d}
+                """;
+        mvc.perform(post("/v1/alerts/map").with(jwt()).contentType(MediaType.APPLICATION_JSON)
+                .content(query.formatted(5000))).andExpect(status().isOk());
+        verify(service).map(any(),argThat(search -> search.radiusMeters() == 5000));
+        mvc.perform(post("/v1/alerts/map").with(jwt()).contentType(MediaType.APPLICATION_JSON)
+                .content(query.formatted(100001))).andExpect(status().isBadRequest());
+        verifyNoMoreInteractions(service);
+    }
 }

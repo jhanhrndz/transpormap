@@ -700,8 +700,8 @@ input:focus, textarea:focus, select:focus { border-color: #43a5a2; }
   .shell:has(.landing-entry) > .safety { margin-inline: 0; }
   .map-viewport { height: calc(100svh - 265px); min-height: 420px; border-radius: 10px; }
   .map-upper-controls { inset: 9px 9px auto; }
-  .map-search-tools { right: 9px; bottom: 9px; max-width: calc(100% - 18px); }
-  .map-search-tools[open] { width: calc(100% - 18px); max-height: calc(100% - 18px); }
+  .map-search-tools { right: 9px; bottom: 22px; max-width: calc(100% - 18px); }
+  .map-search-tools[open] { width: calc(100% - 18px); max-height: calc(100% - 31px); }
   .map-search-tools .route-form { grid-template-columns: 1fr; }
   .map-search-tools .nearby-form .field-pair { grid-template-columns: 1fr 1fr; }
   .feed > .field-pair { grid-template-columns: 1fr 1fr; }

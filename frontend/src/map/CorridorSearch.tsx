@@ -1,11 +1,11 @@
 import { useId, useRef, useState, type FormEvent } from 'react';
-import type { AlertCorridor, AlertPoint } from '../api/alerts';
+import { CORRIDOR_BUFFER_METERS, type AlertCorridor, type AlertPoint } from '../api/alerts';
 import { AlertLocationPicker } from './AlertLocationPicker';
 import { withinColombiaView } from './mapLocation';
 
 type End = 'A' | 'B';
 
-export function CorridorSearch({ onSearch }: { onSearch: (corridor: AlertCorridor) => void }) {
+export function CorridorSearch({ onSearch }: { onSearch: (corridor: AlertCorridor, form: HTMLFormElement) => void }) {
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const fields = useRef<HTMLFormElement>(null);
@@ -39,11 +39,11 @@ export function CorridorSearch({ onSearch }: { onSearch: (corridor: AlertCorrido
     const point = (end: 'A' | 'B'): AlertPoint => ({
       latitude: Number(values.get(`latitude-${end}`)), longitude: Number(values.get(`longitude-${end}`)),
     });
-    onSearch({ start: point('A'), end: point('B') });
+    onSearch({ start: point('A'), end: point('B') }, event.currentTarget);
   }
 
   return <><form ref={fields} onSubmit={submit} className="nearby-form">
-    <p>Busca alertas a 1 km de la línea entre dos puntos. La línea es orientativa.</p>
+    <p>Busca alertas a {CORRIDOR_BUFFER_METERS / 1000} km de la línea entre dos puntos. La línea es orientativa.</p>
     {(['A', 'B'] as const).map(end => <fieldset className="field-pair" key={end}>
       <legend>Punto {end}</legend>
       <label>Latitud {end}<input type="number" name={`latitude-${end}`} min="-90" max="90" step="any" required /></label>

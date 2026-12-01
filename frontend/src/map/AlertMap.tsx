@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { LayerGroup, Map as LeafletMap, Marker } from 'leaflet';
-import type { Alert, AlertBounds } from '../api/alerts';
+import type { FitBoundsOptions, LatLngBounds, LatLngBoundsExpression, LayerGroup, Map as LeafletMap, Marker } from 'leaflet';
+import { CORRIDOR_BUFFER_METERS, NEARBY_RADIUS_METERS, type Alert, type AlertBounds } from '../api/alerts';
 import { mapPoints } from './mapPoints';
 import { colombiaOutline } from './colombiaOutline';
-import { colombiaCenter, colombiaExtent, devicePosition, locateDevice, rememberMapView, restoreMapView, withinColombiaOutline } from './mapLocation';
+import { colombiaCenter, colombiaExtent, devicePosition, locateDevice, rememberMapView, restoreMapView, withinColombiaOutline, type MapViewTarget } from './mapLocation';
 import type { LocationPoint } from './AlertLocationPicker';
 import { useFeedback } from '../app/Feedback';
 import 'leaflet/dist/leaflet.css';
@@ -16,6 +16,7 @@ type MapRuntime = {
   leaflet: typeof import('leaflet');
   markers: LayerGroup;
   clusters: LayerGroup;
+  searchGuide: LayerGroup;
   pins: Map<string, Pin>;
   locationControl: HTMLElement;
 };
@@ -27,7 +28,7 @@ const locationFailures = {
 const leafletBounds = (points: readonly LocationPoint[]) => points.map(({ latitude, longitude }): [number, number] => [latitude, longitude]);
 type Props = {
   alerts: Alert[];
-  viewTarget: readonly LocationPoint[] | null;
+  viewTarget: MapViewTarget | null;
   onViewCenter: (center: LocationPoint) => void;
   onViewport: (bounds: AlertBounds) => void;
   onOpenAlert: (id: string, trigger: HTMLButtonElement) => void;
@@ -73,6 +74,10 @@ export function AlertMap({ alerts, viewTarget, onViewCenter, onViewport, onOpenA
       const outline = activeMap.createPane('colombia-outline');
       outline.style.zIndex = '190';
       outline.style.pointerEvents = 'none';
+      const searchGuidePane = activeMap.createPane('map-search-guide');
+      searchGuidePane.style.zIndex = '350';
+      searchGuidePane.style.pointerEvents = 'none';
+      searchGuidePane.setAttribute('aria-hidden', 'true');
       leaflet.polygon(colombiaOutline, {
         pane: 'colombia-outline', className: 'alert-map-outline', interactive: false, fillOpacity: .12, weight: 1.5,
       }).addTo(activeMap);
@@ -100,7 +105,8 @@ export function AlertMap({ alerts, viewTarget, onViewCenter, onViewport, onOpenA
       });
       publishViewport();
       setRuntime({ map: activeMap, leaflet, markers: leaflet.layerGroup().addTo(activeMap),
-        clusters: leaflet.layerGroup().addTo(activeMap), pins: new Map(), locationControl: control.getContainer()! });
+        clusters: leaflet.layerGroup().addTo(activeMap), searchGuide: leaflet.layerGroup().addTo(activeMap),
+        pins: new Map(), locationControl: control.getContainer()! });
       if (!stored) void devicePosition(true).then(point => {
         if (disposed || fixedView.current || !point || !withinColombiaOutline(point)) return;
         fixedView.current = true;
@@ -183,17 +189,43 @@ export function AlertMap({ alerts, viewTarget, onViewCenter, onViewport, onOpenA
   }, [alerts, runtime]);
 
   useEffect(() => {
-    if (!runtime || !viewTarget?.length) return;
-    const { map } = runtime;
-    automaticMove.current = true;
-    try {
-      if (viewTarget.length === 1) {
-        const { latitude, longitude } = viewTarget[0];
-        map.setView([latitude, longitude], 10, { animate: false });
-      } else {
-        map.fitBounds(leafletBounds(viewTarget), { padding: [35, 35], maxZoom: 11, animate: false });
+    if (!runtime) return;
+    const { map, leaflet, searchGuide } = runtime;
+    searchGuide.clearLayers();
+    if (!viewTarget) return;
+    fixedView.current = true;
+    function fit(bounds: LatLngBoundsExpression, options: FitBoundsOptions) {
+      automaticMove.current = true;
+      try { map.fitBounds(bounds, options); } finally { automaticMove.current = false; }
+    }
+    if (viewTarget.kind === 'colombia') {
+      fit(leafletBounds(colombiaExtent), { padding: [20, 20], animate: false });
+      return;
+    }
+    const path = { pane: 'map-search-guide', interactive: false, dashArray: '7 5', weight: 3 };
+    const mapPoint = ({ latitude, longitude }: LocationPoint) => leaflet.latLng(Math.max(-85, Math.min(85, latitude)), longitude);
+    let bounds: LatLngBounds;
+    if (viewTarget.kind === 'nearby') {
+      const point = mapPoint(viewTarget.center);
+      if (point.lat === viewTarget.center.latitude) {
+        leaflet.circle(point, { ...path, radius: NEARBY_RADIUS_METERS, className: 'map-nearby-guide' }).addTo(searchGuide);
       }
-    } finally { automaticMove.current = false; }
+      bounds = point.toBounds(NEARBY_RADIUS_METERS * 2.02);
+    } else {
+      const endpoints = [mapPoint(viewTarget.corridor.start), mapPoint(viewTarget.corridor.end)];
+      leaflet.polyline(endpoints, { ...path, className: 'map-corridor-guide' }).addTo(searchGuide);
+      endpoints.forEach((point, index) => {
+        leaflet.marker(point, { pane: 'map-search-guide', interactive: false, keyboard: false,
+          icon: leaflet.divIcon({ className: 'map-corridor-endpoint', html: index === 0 ? 'A' : 'B', iconSize: [24, 24] }),
+        }).addTo(searchGuide);
+      });
+      bounds = endpoints[0].toBounds(CORRIDOR_BUFFER_METERS * 2.02)
+        .extend(endpoints[1].toBounds(CORRIDOR_BUFFER_METERS * 2.02));
+    }
+    const fitSearch = () => fit(bounds, { paddingTopLeft: [30, 110], paddingBottomRight: [30, 64], maxZoom: 12, animate: false });
+    fitSearch();
+    map.on('resize', fitSearch);
+    return () => { map.off('resize', fitSearch); };
   }, [viewTarget, runtime]);
 
   async function locate() {
