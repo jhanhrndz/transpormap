@@ -14,7 +14,7 @@ TransporMap es la refactorización del proyecto Java de escritorio original para
 - Las sesiones conectadas reciben una señal SSE cuando Spring confirma una nueva publicación. Cada sesión consulta el mapa o feed con sus propios filtros y vuelve a consultar al reconectarse. La señal no contiene datos de la alerta y usa el JWT de acceso en la cabecera `Authorization`.
 - Panel ADMIN con cola de reportes, alertas ocultas, cuentas suspendidas e historial. La búsqueda y los indicadores consultan PostgreSQL. Ocultar retira la alerta de la vista del transportista. Suspender impide el acceso y revoca las sesiones de la cuenta. Una reversión agrega una decisión enlazada al historial.
 - Spring Boot con seguridad propia, JWT de acceso y refresh rotatorio. PostgreSQL/PostGIS, Flyway y persistencia JPA para cuentas y alertas.
-- PWA con consultas guardadas y borradores locales. El envío de los borradores se inicia desde la interfaz. La demo usa datos sintéticos.
+- PWA instalable: permite consultar las últimas alertas guardadas sin conexión e indica su antigüedad. Los reportes offline conservan la hora de observación y se envían automáticamente con una clave de idempotencia. Las fotos requieren conexión; al cerrar sesión se avisa antes de eliminar pendientes del dispositivo.
 
 ## Arquitectura y documentación
 

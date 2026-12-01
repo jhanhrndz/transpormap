@@ -143,4 +143,22 @@ SELECT id,
            CASE WHEN category IN ('roadworks', 'poor_road') THEN interval '72 hours' ELSE interval '24 hours' END,
        'none', road
 FROM incidents
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT (id) DO UPDATE SET
+    observed_at = EXCLUDED.observed_at,
+    received_at = EXCLUDED.received_at,
+    expires_at = EXCLUDED.expires_at,
+    expired_at = NULL
+WHERE tm_alert.author_id = EXCLUDED.author_id
+  AND tm_alert.client_report_id = EXCLUDED.client_report_id
+  AND tm_alert.idempotency_key = EXCLUDED.idempotency_key
+  AND tm_alert.request_hash = EXCLUDED.request_hash
+  AND tm_alert.removed_at IS NULL
+  AND tm_alert.closed_at IS NULL;
+
+UPDATE tm_alert SET closed_at = observed_at + interval '10 minutes', closure_reason = 'author_closed', closed_by = author_id
+WHERE id IN ('22000000-0000-4000-8000-000000000031'::uuid,
+             '22000000-0000-4000-8000-000000000032'::uuid,
+             '22000000-0000-4000-8000-000000000033'::uuid)
+  AND client_report_id = id AND idempotency_key = id::text
+  AND request_hash = encode(sha256(convert_to(description, 'UTF8')), 'hex')
+  AND removed_at IS NULL AND closed_at IS NULL AND expired_at IS NULL;

@@ -46,6 +46,27 @@ class AlertRepositoryIT {
     }
 
     @Test
+    void attachesOptionalPhotoWithoutDeclaringAQueuedPhoto() throws Exception {
+        var source = new PGSimpleDataSource();
+        source.setUrl(DATABASE.getJdbcUrl()); source.setUser(DATABASE.getUsername()); source.setPassword(DATABASE.getPassword());
+        var repo = migratedRepository(source, 5);
+        UUID author = UUID.randomUUID();
+        try (var connection = source.getConnection(); var statement = connection.prepareStatement(
+                "INSERT INTO transpormap_private.tm_account VALUES (?, 'https://identity.example.test', ?, 'Demo', 'ACTIVE','USER')")) {
+            statement.setObject(1, author); statement.setString(2, "photo-optional-" + author); statement.executeUpdate();
+        }
+        Instant received = Instant.now();
+        var command = new CreateAlertCommand(UUID.randomUUID(), "Alerta con foto", "Evidencia de cierre vial",
+                AlertCategory.ACCIDENT, RoadImpact.CLOSED, Severity.HIGH, new GeoPoint(10.99, -74.8),
+                received.minusSeconds(30), PhotoIntent.NONE, null, null, null);
+        UUID alertId = repo.create(author, "photo-optional-key-123", command, received).id();
+        String key = UUID.randomUUID() + ".jpg";
+        assertTrue(repo.attachPhoto(author, alertId, key, 10, "c".repeat(64)));
+        assertFalse(repo.attachPhoto(author, alertId, key, 10, "c".repeat(64)));
+        assertEquals(alertId, repo.create(author, "photo-optional-key-123", command, received).id());
+    }
+
+    @Test
     void refusesNewPhotoForAnAlertClosedBeforeUpload() throws Exception {
         var source = new PGSimpleDataSource();
         source.setUrl(DATABASE.getJdbcUrl()); source.setUser(DATABASE.getUsername()); source.setPassword(DATABASE.getPassword());

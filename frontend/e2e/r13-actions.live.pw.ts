@@ -90,15 +90,14 @@ test('publicar un pendiente al volver la conexión conserva Mis reportes', async
   await dialog.getByRole('button', { name: 'Guardar para enviar', exact: true }).click();
   await expect(dialog).toBeHidden();
   await section(page, 'Mapa', 'map');
+  const submission = waitForApi(page, 'POST', '/v1/alerts');
   await context.setOffline(false);
   console.expectDisconnection(false);
 
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).click();
   const pending = page.locator('.pending-report').filter({ hasText: title });
-  const submission = waitForApi(page, 'POST', '/v1/alerts');
-  await pending.getByRole('button', { name: 'Enviar reporte guardado', exact: true }).click();
   expect((await submission).status()).toBe(201);
-  await expect(page.getByText(/^Reporte enviado\./).first()).toBeVisible();
+  await expect(pending).toContainText('alerta enviada');
   await section(page, 'Mis reportes', 'mine');
   console.assertClean();
 });

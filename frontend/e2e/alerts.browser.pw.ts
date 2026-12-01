@@ -20,6 +20,40 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/v1/alerts/*/confirmation/me', route => route.fulfill({ json: { isAuthor: false, confirmation: null } }));
 });
 
+test('preserves legacy uncertain reports and photos without review actions or automatic resends', async ({ page }) => {
+  let posts = 0;
+  await page.route('**/v1/alerts', route => {
+    if (route.request().method() === 'POST') posts++;
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.goto('/e2e/alerts-fixture.html#alerts');
+  await page.evaluate(async () => {
+    const modulePath = '/src/alerts/submissionStore.ts';
+    const { createSubmissionStore } = await import(modulePath);
+    const owner = { issuer: 'https://identity.example.test', subject: 'driver-1' };
+    const store = createSubmissionStore();
+    await store.save(owner, { idempotencyKey: 'legacy-photo-key', body: JSON.stringify({ clientReportId: 'legacy-photo', title: 'Reporte anterior', photoIntent: 'pending' }) }, new Blob(['jpeg'], { type: 'image/jpeg' }));
+    await store.claim(owner, 'legacy-photo');
+    await store.markUncertain(owner, 'legacy-photo');
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
+  const record = page.locator('.pending-report').filter({ hasText: 'Reporte anterior' });
+  await expect(record).toBeVisible();
+  await expect(record.getByRole('button')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Alertas', exact: true }).first().click();
+  await openComposer(page);
+  await expect(page.getByRole('button', { name: 'Publicar alerta', exact: true }).last()).toBeEnabled();
+  expect(posts).toBe(0);
+  const saved = await page.evaluate(async () => {
+    const modulePath = '/src/alerts/submissionStore.ts';
+    const { createSubmissionStore } = await import(modulePath);
+    return createSubmissionStore().get({ issuer: 'https://identity.example.test', subject: 'driver-1' }, 'legacy-photo');
+  });
+  expect(saved?.status).toBe('uncertain');
+  expect(saved?.photo).toBeTruthy();
+});
+
 test('closes only the selected personal report and keeps the section and focus', async ({ page }) => {
   const alert = { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb35', title: 'Cierre en el kilómetro 19',
     status: 'active', isAuthor: true, description: 'Intervención en el carril derecho', category: 'poor_road',
@@ -609,6 +643,40 @@ test('persists before sending and posts the prepared alert with the authorizatio
   await expect(page.locator('.toast').getByText('Alerta publicada.', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#alerts$/);
   expect(posted).toBe(true);
+  const pending = await page.evaluate(async () => {
+    const modulePath = '/src/alerts/submissionStore.ts';
+    const { createSubmissionStore } = await import(modulePath);
+    return createSubmissionStore().listPending({ issuer: 'https://identity.example.test', subject: 'driver-1' });
+  });
+  expect(pending).toHaveLength(0);
+});
+
+test('does not keep a photo in the local queue after the upload fails', async ({ page }) => {
+  const id = 'd3b07384-d9a0-4d22-a765-2ab7f51a5c44';
+  await page.route('**/v1/alerts', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { items: [] } })
+    : route.fulfill({ status: 201, json: { id, title: 'Reporte con fotografía', description: 'Fotografía de prueba en una vía.', category: 'poor_road', impact: 'unknown', severity: 'unknown', location: { latitude: 10.99, longitude: -74.8 }, observedAt: '2026-01-02T09:30:00-05:00', authorAlias: 'Conductor', receivedAt: '2026-01-02T14:31:00Z', expiresAt: '2026-01-03T14:30:00Z', status: 'active', photoStatus: 'pending', stillActiveCount: 0, noLongerActiveCount: 0 } }));
+  await page.route(`**/v1/alerts/${id}/photo`, route => route.fulfill({ status: 500 }));
+  await page.goto('/e2e/alerts-fixture.html#alerts');
+  await openComposer(page);
+  await page.getByLabel('Título').fill('Reporte con fotografía');
+  await page.getByLabel('Descripción').fill('Fotografía de prueba en una vía.');
+  await placeReportPin(page);
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas'); canvas.width = 2; canvas.height = 2;
+    canvas.getContext('2d')!.fillRect(0, 0, 2, 2);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.getByLabel('Foto opcional').setInputFiles({ name: 'prueba.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  await page.getByRole('dialog', { name: 'Publicar alerta' }).getByRole('button', { name: 'Publicar alerta', exact: true }).click();
+  await expect(page.locator('.toast').getByText(/alerta.*publicad/i)).toBeVisible();
+  const queuedPhotos = await page.evaluate(async () => {
+    const modulePath = '/src/alerts/submissionStore.ts';
+    const { createSubmissionStore } = await import(modulePath);
+    const records = await createSubmissionStore().listPending({ issuer: 'https://identity.example.test', subject: 'driver-1' });
+    return records.filter((record: { photo?: Blob }) => record.photo instanceof Blob).length;
+  });
+  expect(queuedPhotos).toBe(0);
 });
 
 test('loads available evidence as the card enters view and displays an accessible image', async ({ page }) => {
@@ -640,13 +708,9 @@ test('hides the private workspace and already loaded evidence after photo access
   await expect(page.getByText('Privada con evidencia')).toHaveCount(0);
 });
 
-test('keeps a lost response for review after reload and does not resend it', async ({ page }) => {
-  let posts = 0;
-  await page.route('**/v1/alerts', route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: { items: [] } });
-    posts++;
-    return route.abort('timedout');
-  });
+test('does not block other reports after an online response is lost', async ({ page }) => {
+  await page.route('**/v1/alerts', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { items: [] } }) : route.abort('timedout'));
   await page.goto('/e2e/alerts-fixture.html#alerts');
   await openComposer(page);
   await page.getByLabel('Título').fill('Cierre de prueba');
@@ -656,12 +720,8 @@ test('keeps a lost response for review after reload and does not resend it', asy
   await expect(page.getByText(/No se pudo confirmar el envío/)).toBeVisible();
   await page.reload();
   await openComposer(page);
-  await expect(page.getByRole('heading', { name: 'Reportes pendientes de revisión' })).toBeVisible();
-  await expect(page.getByText('Cierre de prueba')).toBeVisible();
-  await expect(page.getByRole('dialog', { name: 'Publicar alerta' }).getByRole('button', { name: 'Publicar alerta', exact: true })).toBeDisabled();
-  await expect(page.getByText(/Antes de publicar otra alerta, revisa si este reporte ya aparece/)).toBeVisible();
-  await expect(page.getByText(/El servidor pudo haber guardado este reporte/)).toBeVisible();
-  expect(posts).toBe(1);
+  await expect(page.getByRole('dialog', { name: 'Publicar alerta' }).getByRole('button', { name: 'Publicar alerta', exact: true })).toBeEnabled();
+  await expect(page.getByText(/Antes de publicar otra alerta, revisa/)).toHaveCount(0);
 });
 
 test('allows correction after a definitive 400 response', async ({ page }) => {
@@ -677,7 +737,7 @@ test('allows correction after a definitive 400 response', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Publicar alerta' }).getByRole('button', { name: 'Publicar alerta', exact: true })).toBeEnabled();
   await page.reload();
   await openComposer(page);
-  await expect(page.getByRole('heading', { name: 'Reportes pendientes de revisión' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reportes guardados' })).toBeVisible();
   await expect(page.getByText('Cierre de prueba')).toBeVisible();
   await expect(page.getByText('Cierre sintético de prueba')).toBeVisible();
   await expect(page.getByText(/rechazado; puedes revisar/)).toBeVisible();
@@ -741,7 +801,7 @@ test('opens the account scoped cached feed after online validation becomes unava
   await expect(page.getByRole('button', { name: 'Guardar para enviar' })).toBeEnabled();
 });
 
-test('queues a report offline and sends it only after explicit confirmation', async ({ page }) => {
+test('queues a report offline and sends it after reconnecting', async ({ page }) => {
   let posts = 0;
   await page.route('**/v1/alerts', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { items: [] } });
@@ -765,16 +825,15 @@ test('queues a report offline and sends it only after explicit confirmation', as
   await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Conductor', role: 'user' } }));
   await page.getByRole('button', { name: 'Revalidar conexión' }).click();
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
-  await expect(page.getByRole('button', { name: 'Enviar reporte guardado' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Enviar reporte guardado' }).click();
-  await expect(page.getByText('Reporte enviado.').filter({ visible: true })).toBeVisible();
+  await expect(page.locator('.pending-report').filter({ hasText: 'Reporte en cola' })).toContainText('alerta enviada');
   expect(posts).toBe(1);
 });
 
-test('records a server publication rate limit as a definitive rejection, not an uncertain send', async ({ page }) => {
+test('keeps an automatic offline report saved when the server rate limits it', async ({ page }) => {
+  let posts = 0;
   await page.route('**/v1/alerts', route => route.request().method() === 'GET'
     ? route.fulfill({ json: { items: [] } })
-    : route.fulfill({ status: 429, headers: { 'Retry-After': '3600' }, contentType: 'application/problem+json', body: '{"status":429}' }));
+    : (posts++, route.fulfill({ status: 429, headers: { 'Retry-After': '3600' }, contentType: 'application/problem+json', body: '{"status":429}' })));
   await page.goto('/e2e/alerts-fixture.html#alerts');
   await openComposer(page);
   await expect(page.getByText('Todavía no hay alertas disponibles.')).toBeVisible();
@@ -790,10 +849,9 @@ test('records a server publication rate limit as a definitive rejection, not an 
   await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Conductor', role: 'user' } }));
   await page.getByRole('button', { name: 'Revalidar conexión' }).click();
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
-  await page.getByRole('button', { name: 'Enviar reporte guardado' }).click();
-  await expect(page.getByText(/límite de publicaciones por hora/i).filter({ visible: true })).toBeVisible();
-  await expect(page.getByText(/quedó en revisión/i)).toHaveCount(0);
-  await expect(page.getByText('Reporte limitado', { exact: true })).toBeVisible();
+  await expect.poll(() => posts).toBe(1);
+  await expect(page.locator('.pending-report').filter({ hasText: 'Reporte limitado' })).toContainText('guardado');
+  await expect(page.getByRole('button', { name: 'Enviar reporte guardado' })).toHaveCount(0);
 });
 
 test('queues more than one offline report without overwriting or sending the earlier one', async ({ page }) => {
@@ -851,7 +909,7 @@ test('retains a batch of twenty offline reports and five photos across reload', 
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'Borradores y envíos pendientes' })).toBeVisible();
   await expect(page.locator('.mine-screen .pending-report')).toHaveCount(20);
-  await expect(page.getByText('Foto: pendiente de envío', { exact: true })).toHaveCount(5);
+  await expect(page.getByText('La foto anterior sigue guardada en este dispositivo.', { exact: true })).toHaveCount(5);
   const afterReload = await page.evaluate(async () => {
     const modulePath = '/src/alerts/submissionStore.ts';
     const { createSubmissionStore } = await import(modulePath);
@@ -865,7 +923,7 @@ test('retains a batch of twenty offline reports and five photos across reload', 
   expect(afterReload).toEqual({ reports: 20, photos: 5 });
 });
 
-test('keeps a definitively rejected photo for review and does not offer a retry', async ({ page }) => {
+test('preserves a legacy photo without offering a retry', async ({ page }) => {
   const reportId = 'd5a21384-019b-48df-bef2-62d7385ce3bf';
   const alertId = '0a9f2690-2338-4bc2-84c8-85d32f9d8afd';
   let attempts = 0;
@@ -884,11 +942,9 @@ test('keeps a definitively rejected photo for review and does not offer a retry'
   }, { reportId, alertId });
   await page.reload();
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
-  await page.getByRole('button', { name: 'Reintentar carga de foto' }).click();
-  await expect(page.getByText('El servidor rechazó la foto. Se conserva en este dispositivo para revisión y no se reintentará.').filter({ visible: true })).toBeVisible();
-  await expect(page.getByText('Foto: rechazada por el servidor; copia local conservada para revisión', { exact: true })).toBeVisible();
+  await expect(page.getByText('La foto anterior sigue guardada en este dispositivo.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reintentar carga de foto' })).toHaveCount(0);
-  expect(attempts).toBe(1);
+  expect(attempts).toBe(0);
   const localPhoto = await page.evaluate(async reportId => {
     const modulePath = '/src/alerts/submissionStore.ts';
     const { createSubmissionStore } = await import(modulePath);
@@ -897,7 +953,7 @@ test('keeps a definitively rejected photo for review and does not offer a retry'
   expect(localPhoto).toBeGreaterThan(0);
 });
 
-test('asks whether to preserve or discard account-scoped pending reports before sign-out', async ({ page }) => {
+test('warns before discarding pending reports on sign-out', async ({ page }) => {
   await page.goto('/e2e/auth-fixture.html#alerts');
   await page.evaluate(async () => {
     const modulePath = '/src/alerts/submissionStore.ts';
@@ -914,14 +970,14 @@ test('asks whether to preserve or discard account-scoped pending reports before 
   await page.getByRole('button', { name: 'Cerrar sesión' }).click();
   await expect(page.getByRole('dialog', { name: 'Cerrar sesión' })).toBeVisible();
   await expect(page.getByText('1 reporte pendiente')).toBeVisible();
-  await page.getByRole('button', { name: 'Cerrar sesión y conservar pendientes' }).click();
+  await page.getByRole('button', { name: 'Descartar pendientes y cerrar sesión' }).click();
   await expect(page.getByRole('button', { name: 'Iniciar sesión' })).toBeVisible();
   const remaining = await page.evaluate(async () => {
     const modulePath = '/src/alerts/submissionStore.ts';
     const { createSubmissionStore } = await import(modulePath);
     return createSubmissionStore().listPending({ issuer: 'https://identity.example.test', subject: 'driver-1' });
   });
-  expect(remaining).toHaveLength(1);
+  expect(remaining).toHaveLength(0);
 });
 
 test('makes explicit discard available for uncertain reports with a clear warning', async ({ page }) => {
@@ -1007,7 +1063,7 @@ test('shows a dismissible error toast if local cleanup fails after the session c
       return original.call(this, name, version);
     };
   });
-  await page.getByRole('button', { name: 'Cerrar sesión y conservar pendientes' }).click();
+  await page.getByRole('button', { name: 'Descartar pendientes y cerrar sesión' }).click();
   const cleanup = page.locator('.toast').filter({ hasText: /La sesión se cerró, pero no se pudo completar la limpieza local/ });
   await expect(cleanup.getByRole('alert')).toBeVisible();
   await cleanup.getByRole('button', { name: 'Cerrar aviso' }).click();
@@ -1020,51 +1076,17 @@ test('shows a dismissible error toast if local cleanup fails after the session c
   expect(remaining).toHaveLength(1);
 });
 
-test('preserves a sanitized photo with an offline report and uploads it only after alert creation', async ({ page }) => {
-  let alertPosts = 0;
-  let photoUploads = 0;
-  const alertId = 'd3b07384-d9a0-4d22-a765-2ab7f51a5c44';
-  await page.route('**/v1/alerts', route => {
-    if (route.request().method() === 'GET') return route.fulfill({ json: { items: [] } });
-    alertPosts++;
-    expect(route.request().postDataJSON().photoIntent).toBe('pending');
-    return route.fulfill({ status: 201, json: { id: alertId, title: 'Alerta con evidencia', description: 'Reporte offline con evidencia', category: 'poor_road', impact: 'unknown', severity: 'unknown', location: { latitude: 10.99, longitude: -74.8 }, observedAt: '2026-01-02T09:30:00-05:00', authorAlias: 'Conductor', receivedAt: '2026-01-02T14:31:00Z', expiresAt: '2026-01-03T14:30:00Z', status: 'active', photoStatus: 'pending', stillActiveCount: 0, noLongerActiveCount: 0 } });
-  });
-  await page.route('**/v1/alerts/*/photo', route => { photoUploads++; expect(route.request().method()).toBe('POST'); expect(route.request().headers()['content-type']).toBe('image/jpeg'); expect(route.request().postDataBuffer()?.length).toBeGreaterThan(0); return route.fulfill({ status: 204 }); });
+test('disables photos while saving a report offline', async ({ page }) => {
   await page.goto('/e2e/alerts-fixture.html#alerts');
   await openComposer(page);
-  await expect(page.getByText('Todavía no hay alertas disponibles.')).toBeVisible();
   await page.route('**/v1/me', route => route.abort('failed'));
   await page.reload();
   await openComposer(page);
   await expect(page.getByText('Consulta offline de solo lectura')).toBeVisible();
-  await page.getByLabel('Título').fill('Alerta con evidencia');
-  await page.getByLabel('Descripción').fill('Reporte offline con evidencia');
-  await placeReportPin(page);
-  const pngData = await page.evaluate(() => {
-    const canvas = document.createElement('canvas');
-    canvas.width = 2; canvas.height = 2;
-    const context = canvas.getContext('2d')!;
-    context.fillStyle = '#c00'; context.fillRect(0, 0, 2, 2);
-    return canvas.toDataURL('image/png').split(',')[1];
-  });
-  await page.getByLabel('Foto opcional').setInputFiles({ name: 'evidence.png', mimeType: 'image/png', buffer: Buffer.from(pngData, 'base64') });
-  await page.getByRole('button', { name: 'Guardar para enviar' }).click();
-  await expect(page.getByText('Reporte guardado en este dispositivo. Aún no se ha enviado.').filter({ visible: true })).toBeVisible();
-  expect(alertPosts).toBe(0);
-  expect(photoUploads).toBe(0);
-  await page.unroute('**/v1/me');
-  await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Conductor', role: 'user' } }));
-  await page.getByRole('button', { name: 'Revalidar conexión' }).click();
-  await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
-  await expect(page.getByRole('button', { name: 'Enviar reporte guardado' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Enviar reporte guardado' }).click();
-  await expect(page.getByText(/Reporte enviado\. La foto también se adjuntó\./).filter({ visible: true })).toBeVisible();
-  expect(alertPosts).toBe(1);
-  expect(photoUploads).toBe(1);
+  await expect(page.getByLabel('Foto opcional')).toBeDisabled();
 });
 
-test('recovers an interrupted photo upload after reload and retries only the photo', async ({ page }) => {
+test('preserves an interrupted legacy photo without retrying it', async ({ page }) => {
   const reportId = '965f6d5b-9447-44cd-bb46-c3e64df1a9f4';
   const alertId = 'd3b07384-d9a0-4d22-a765-2ab7f51a5c46';
   let alertPosts = 0;
@@ -1093,14 +1115,13 @@ test('recovers an interrupted photo upload after reload and retries only the pho
   }, { reportId, alertId });
   await page.reload();
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
-  await expect(page.getByText('resultado incierto; requiere reintento manual')).toBeVisible();
-  await page.getByRole('button', { name: 'Reintentar carga de foto' }).click();
-  await expect(page.getByText('Foto adjuntada a la alerta.').filter({ visible: true })).toBeVisible();
-  expect(photoUploads).toBe(1);
+  await expect(page.getByText('La foto anterior sigue guardada en este dispositivo.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reintentar carga de foto' })).toHaveCount(0);
+  expect(photoUploads).toBe(0);
   expect(alertPosts).toBe(0);
 });
 
-test('converts an abandoned alert submission to manual review without reposting it', async ({ page }) => {
+test('preserves an abandoned legacy alert without reposting it', async ({ page }) => {
   const reportId = '965f6d5b-9447-44cd-bb46-c3e64df1a9f5';
   let alertPosts = 0;
   await page.route('**/v1/alerts', route => {
@@ -1118,13 +1139,12 @@ test('converts an abandoned alert submission to manual review without reposting 
   }, reportId);
   await page.reload();
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
-  await expect(page.getByText('resultado incierto')).toBeVisible();
-  await expect(page.getByText('El servidor pudo haber guardado este reporte. Comprueba primero el mapa o las publicaciones; no se reenviará automáticamente para evitar duplicados.')).toBeVisible();
+  await expect(page.getByText('Registro anterior conservado en este dispositivo; no se enviará automáticamente.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Enviar reporte guardado' })).toHaveCount(0);
   expect(alertPosts).toBe(0);
 });
 
-test('blocks new alert submissions while an earlier result remains uncertain', async ({ page }) => {
+test('preserves older uncertain records without blocking new alerts', async ({ page }) => {
   const reportId = '1b36d4e6-e6b5-4d2a-8c34-506407ba61f4';
   let alertPosts = 0;
   await page.route('**/v1/alerts', route => {
@@ -1146,41 +1166,8 @@ test('blocks new alert submissions while an earlier result remains uncertain', a
   await expect(page.getByText('Resultado pendiente')).toBeVisible();
   await page.getByRole('button', { name: 'Alertas', exact: true }).first().click();
   await openComposer(page);
-  await expect(page.getByRole('dialog').getByRole('button', { name: 'Publicar alerta' })).toBeDisabled();
-  await page.locator('.composer form').evaluate(form => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
-  await expect(page.getByText('Resuelve primero el resultado incierto de tu reporte anterior antes de publicar otra alerta.')).toBeVisible();
-  expect(alertPosts).toBe(0);
-});
-
-test('lets the driver clear only the local copy after confirming the alert is already published', async ({ page }) => {
-  const reportId = 'd280a736-08e5-4a54-9c4d-23b43a958d99';
-  let alertPosts = 0;
-  await page.setViewportSize({ width: 360, height: 764 });
-  await page.route('**/v1/alerts', route => {
-    if (route.request().method() === 'POST') alertPosts++;
-    return route.fulfill({ json: { items: [] } });
-  });
-  await page.goto('/e2e/alerts-fixture.html#alerts');
-  await page.evaluate(async reportId => {
-    const storeModulePath = '/src/alerts/submissionStore.ts';
-    const { createSubmissionStore } = await import(storeModulePath);
-    const store = createSubmissionStore();
-    const owner = { issuer: 'https://identity.example.test', subject: 'driver-1' };
-    await store.save(owner, { idempotencyKey: 'already-posted-key-123', body: JSON.stringify({ clientReportId: reportId, title: 'Alerta ya publicada', description: 'La respuesta pudo perderse', category: 'poor_road', photoIntent: 'none' }) });
-    await store.claim(owner, reportId);
-    await store.markUncertain(owner, reportId);
-  }, reportId);
-  await page.reload();
-  await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
-  await page.getByRole('button', { name: 'Ya encontré la alerta publicada' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Confirmar que ya está publicada' });
-  await expect(dialog).toContainText('Se borrarán solo el reporte y la foto guardados en este dispositivo');
-  await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused();
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.getByRole('button', { name: 'Sí, borrar copia local' }).click();
-  await expect(page.getByText('La copia local se borró. La alerta publicada no se modificó.').filter({ visible: true })).toBeVisible();
-  await expect(page).toHaveURL(/#mine$/);
-  await expect(page.getByText('Alerta ya publicada')).toHaveCount(0);
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Publicar alerta' })).toBeEnabled();
+  await expect(page.getByText(/Antes de publicar otra alerta, revisa/)).toHaveCount(0);
   expect(alertPosts).toBe(0);
 });
 

@@ -1,6 +1,19 @@
 import type { Alert, Profile } from '../api/alerts';
 
 export type OfflineOwner = Readonly<{ issuer: string; subject: string }>;
+const LAST_OWNER = 'transpormap-last-offline-owner';
+export function rememberedOfflineOwner(): OfflineOwner | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(LAST_OWNER) ?? 'null') as OfflineOwner | null;
+    return value && value.issuer === 'urn:transpormap:local' && typeof value.subject === 'string' && value.subject ? value : null;
+  } catch { return null; }
+}
+export function rememberOfflineOwner(owner: OfflineOwner | null): void {
+  try {
+    if (owner) localStorage.setItem(LAST_OWNER, JSON.stringify(owner));
+    else localStorage.removeItem(LAST_OWNER);
+  } catch { /* Offline access remains unavailable if storage is blocked. */ }
+}
 export type OfflineSnapshot = Readonly<{
   profile: Profile;
   alerts: readonly Alert[];

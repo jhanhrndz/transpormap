@@ -182,7 +182,7 @@ export function createLocalSession(transport: typeof fetch = fetch, browser?: Wi
           await refresh();
           return null;
         } catch (error) {
-          expire(expectedRevision);
+          if (error instanceof AuthError && (error.status === 401 || error.status === 403)) expire(expectedRevision);
           if (error instanceof AuthError && error.status > 0) return new Response(null, { status: error.status,
             headers: error.retryAfter ? { 'Retry-After': String(error.retryAfter) } : undefined });
           throw error;

@@ -2,11 +2,36 @@ import type { createSubmissionLock } from './submissionLock';
 import type { createSubmissionStore, SubmissionOwner } from './submissionStore';
 import type { PreparedAlert } from './prepareAlert';
 
-type Store = Pick<ReturnType<typeof createSubmissionStore>, 'claim' | 'get' | 'markUncertain' | 'markResolved' | 'markAccepted' | 'markPhotoUncertain'>;
+type Store = Pick<ReturnType<typeof createSubmissionStore>, 'claim' | 'get' | 'markUncertain' | 'markResolved' | 'markAccepted' | 'markPhotoUncertain' | 'retryAutomatic'>;
 type Lock = ReturnType<typeof createSubmissionLock>;
 
 export function createSubmissionCoordinator(store: Store, lock: Lock) {
   return {
+    async sendAutomatic(owner: SubmissionOwner, reportId: string,
+      work: (snapshot: PreparedAlert) => Promise<{ kind: 'accepted' | 'rejected'; alertId?: string }>) {
+      const identity = { issuer: owner.issuer, subject: owner.subject };
+      return lock.run(identity, reportId, async () => {
+        const previous = await store.get(identity, reportId);
+        if (!previous?.automatic) return { status: 'unchanged' as const };
+        await store.retryAutomatic(identity, reportId);
+        if (!await store.claim(identity, reportId)) return { status: 'unchanged' as const };
+        try {
+          const result = await work(Object.freeze({ body: previous.body, idempotencyKey: previous.idempotencyKey }));
+          if (result.kind === 'accepted' && result.alertId) {
+            await store.markAccepted(identity, reportId, result.alertId);
+            return { status: 'accepted' as const };
+          }
+          if (result.kind === 'rejected') {
+            await store.markResolved(identity, reportId, 'rejected');
+            return { status: 'rejected' as const };
+          }
+          throw new Error('La respuesta no incluye una alerta.');
+        } catch (error) {
+          await store.retryAutomatic(identity, reportId);
+          throw error;
+        }
+      });
+    },
     async runClassified<T>(owner: SubmissionOwner, reportId: string,
       work: (snapshot: PreparedAlert) => Promise<{ kind: 'accepted' | 'rejected'; value: T; alertId?: string }>) {
       const identity = { issuer: owner.issuer, subject: owner.subject };

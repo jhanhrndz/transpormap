@@ -11,6 +11,8 @@ export type StoredSubmission = Readonly<{
   status: 'prepared' | 'sending' | 'uncertain' | 'accepted' | 'rejected';
   photoStatus: 'none' | 'pending' | 'sending' | 'uncertain' | 'available' | 'rejected';
   photo?: Blob;
+  automatic?: boolean;
+  showSent?: boolean;
   createdAt: string;
   updatedAt: string;
 }>;
@@ -64,7 +66,7 @@ async function transaction<T>(factory: IDBFactory, name: string, mode: IDBTransa
   }
 }
 
-function createRecord(owner: SubmissionOwner, prepared: PreparedAlert, photo?: Blob): StoredSubmission {
+function createRecord(owner: SubmissionOwner, prepared: PreparedAlert, photo?: Blob, automatic = false, showSent = true): StoredSubmission {
   validateOwner(owner);
   if (!prepared.idempotencyKey?.trim()) throw new Error('La clave de la operación es obligatoria.');
   let payload: unknown;
@@ -73,25 +75,26 @@ function createRecord(owner: SubmissionOwner, prepared: PreparedAlert, photo?: B
   if (typeof reportId !== 'string' || !reportId.trim()) throw new Error('La identidad del reporte es obligatoria.');
   const time = new Date().toISOString();
   if (photo && (photo.type !== 'image/jpeg' || photo.size > 5 * 1024 * 1024)) throw new Error('La foto debe ser JPEG y no superar 5 MiB.');
+  if (photo && automatic) throw new Error('Las fotos requieren conexión.');
   const photoIntent = (payload as { photoIntent?: unknown }).photoIntent;
-  if ((photo && photoIntent !== 'pending') || (!photo && photoIntent === 'pending')) throw new Error('La intención de foto no coincide con el archivo.');
+  if (photo && photoIntent !== 'pending') throw new Error('La intención de foto no coincide con el archivo.');
   return { issuer: owner.issuer, subject: owner.subject, clientReportId: reportId,
     idempotencyKey: prepared.idempotencyKey, body: prepared.body, status: 'prepared', photoStatus: photo ? 'pending' : 'none',
-    ...(photo ? { photo } : {}), createdAt: time, updatedAt: time };
+    ...(photo ? { photo } : {}), ...(automatic ? { automatic: true, showSent } : {}), createdAt: time, updatedAt: time };
 }
 
 export function createSubmissionStore(factory: IDBFactory = indexedDB, name = 'transpormap-submissions', ranges: typeof IDBKeyRange = globalThis.IDBKeyRange) {
   const ownerRange = (owner: SubmissionOwner) => ranges.bound([owner.issuer, owner.subject, ''], [owner.issuer, owner.subject, []]);
   return {
-    async save(owner: SubmissionOwner, prepared: PreparedAlert, photo?: Blob): Promise<void> {
-      const record = createRecord(owner, prepared, photo);
+    async save(owner: SubmissionOwner, prepared: PreparedAlert, photo?: Blob, automatic = false, showSent = true): Promise<void> {
+      const record = createRecord(owner, prepared, photo, automatic, showSent);
       return transaction<void>(factory, name, 'readwrite', (store) => { store.add(record); });
     },
     async listPending(owner: SubmissionOwner): Promise<StoredSubmission[]> {
       validateOwner(owner);
       return transaction(factory, name, 'readonly', (store, setResult) => {
         const request = store.getAll(ownerRange(owner));
-        request.onsuccess = () => setResult((request.result as StoredSubmission[]).filter(record => isPending(record) || record.status === 'rejected' || needsPhotoRetry(record) || needsPhotoReview(record)));
+        request.onsuccess = () => setResult((request.result as StoredSubmission[]).filter(record => isPending(record) || record.status === 'rejected' || (record.automatic && record.showSent !== false && record.status === 'accepted') || needsPhotoRetry(record) || needsPhotoReview(record)));
       });
     },
     async discardPending(owner: SubmissionOwner): Promise<number> {
@@ -100,7 +103,7 @@ export function createSubmissionStore(factory: IDBFactory = indexedDB, name = 't
         const request = store.getAll(ownerRange(owner));
         request.onsuccess = () => {
           const records = (request.result as StoredSubmission[])
-            .filter(record => isPending(record) || record.status === 'rejected' || needsPhotoRetry(record) || needsPhotoReview(record));
+            .filter(record => isPending(record) || record.status === 'rejected' || record.automatic || needsPhotoRetry(record) || needsPhotoReview(record));
           for (const record of records) store.delete([owner.issuer, owner.subject, record.clientReportId]);
           setResult(records.length);
         };
@@ -195,7 +198,18 @@ export function createSubmissionStore(factory: IDBFactory = indexedDB, name = 't
         request.onsuccess = () => {
           const value = request.result as StoredSubmission | undefined;
           if (!value || value.status !== 'sending') { store.transaction.abort(); return; }
-          store.put({ ...value, status: 'uncertain', updatedAt: new Date().toISOString() });
+          store.put({ ...value, status: 'uncertain', ...(value.automatic ? { showSent: true } : {}), updatedAt: new Date().toISOString() });
+        };
+      });
+    },
+    async retryAutomatic(owner: SubmissionOwner, reportId: string): Promise<void> {
+      validateOwner(owner);
+      return transaction<void>(factory, name, 'readwrite', store => {
+        const request = store.get([owner.issuer, owner.subject, reportId]);
+        request.onsuccess = () => {
+          const value = request.result as StoredSubmission | undefined;
+          if (!value || !value.automatic || !['sending', 'uncertain'].includes(value.status)) return;
+          store.put({ ...value, status: 'prepared', showSent: true, updatedAt: new Date().toISOString() });
         };
       });
     },

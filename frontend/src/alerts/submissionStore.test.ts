@@ -14,6 +14,16 @@ let factory: IDBFactory;
 beforeEach(() => { factory = new IDBFactory(); });
 
 describe('IndexedDB submission store', () => {
+  it('keeps a recovered online submission visible after an uncertain response', async () => {
+    const store = createSubmissionStore(factory, 'recovered-online', IDBKeyRange);
+    await store.save(account, prepared, undefined, true, false);
+    await store.claim(account, 'report-1');
+    await store.markUncertain(account, 'report-1');
+    await store.retryAutomatic(account, 'report-1');
+    await store.claim(account, 'report-1');
+    await store.markAccepted(account, 'report-1', 'server-alert-1');
+    expect(await store.listPending(account)).toMatchObject([{ status: 'accepted', showSent: true }]);
+  });
   it('retains the exact request and separates records by their composite key', async () => {
     const first = createSubmissionStore(factory, 'test');
     await first.save(account, prepared);

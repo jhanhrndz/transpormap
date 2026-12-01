@@ -18,6 +18,24 @@ function locks(): LockProvider {
 }
 
 describe('submission coordinator', () => {
+  it('retries an offline report with its original body and idempotency key after a lost response', async () => {
+    const store = createSubmissionStore(new IDBFactory(), 'automatic-retry');
+    await store.save(owner, prepared, undefined, true);
+    const coordinator = createSubmissionCoordinator(store, createSubmissionLock(locks(), crypto.subtle));
+    const sent: typeof prepared[] = [];
+    await expect(coordinator.sendAutomatic(owner, id, async snapshot => {
+      sent.push(snapshot);
+      throw new Error('response lost');
+    })).rejects.toThrow('response lost');
+    expect((await store.get(owner, id))?.status).toBe('prepared');
+    await coordinator.sendAutomatic(owner, id, async snapshot => {
+      sent.push(snapshot);
+      return { kind: 'accepted', alertId: 'same-alert' };
+    });
+    expect(sent).toEqual([prepared, prepared]);
+    expect(await store.get(owner, id)).toMatchObject({ status: 'accepted', alertId: 'same-alert' });
+  });
+
   it('persists a confirmed response as accepted', async () => {
     const store = createSubmissionStore(new IDBFactory(), 'test');
     await store.save(owner, prepared);

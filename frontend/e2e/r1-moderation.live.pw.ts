@@ -190,8 +190,8 @@ test('restaura y reactiva con auditoría enlazada contra la API real', async ({ 
     await expect(page.getByText('No hay resultados para esta búsqueda.')).toBeVisible();
     await nav.getByRole('button', { name: 'Historial' }).click();
     await search(key);
-    await expect(page.getByText(/Revierte «Alerta ocultada»/)).toBeVisible();
-    await expect(page.getByText(/Revierte «Cuenta suspendida»/)).toBeVisible();
+    await expect(page.locator('article').filter({ hasText: 'Vía reabierta ' + key }).getByText(/Revierte «Alerta ocultada»/)).toBeVisible();
+    await expect(page.locator('article').filter({ hasText: 'Evidencia aclarada ' + key }).getByText(/Revierte «Cuenta suspendida»/)).toBeVisible();
     await expect(page.getByText('Revertida', { exact: true })).toHaveCount(2);
     await expect(page).toHaveURL(/#moderation$/);
     await page.screenshot({ path: info.outputPath('historial-escritorio-claro.png') });

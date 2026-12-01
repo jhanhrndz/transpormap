@@ -26,10 +26,11 @@
 }
 
 .moderation-filters { align-items: end; }
-.moderation-filters label { min-width: 110px; }
+.moderation-filters label { min-width: 110px; margin: 0; }
 .moderation-filters label:first-child { flex: 1; max-width: 30rem; }
 .moderation-filters input, .moderation-filters select { width: 100%; }
 .moderation-filters :is(button,input,select), .moderation-toolbar button { min-height: 44px; }
+.moderation-filters > button { margin: 0; align-self: end; }
 
 .moderation-desk {
   display: grid;

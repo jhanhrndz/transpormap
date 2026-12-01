@@ -56,9 +56,9 @@ class MapAlertsPostgisIT {
                     "landslide_flood",8,"partial_closure",3,"poor_road",8,"roadworks",10).entrySet()) {
                 assertEquals(entry.getValue().longValue(),repo.map(viewer,new AlertSearch(bounds,null,null,entry.getKey(),null,null),now,500).total(),entry.getKey());
             }
-            assertEquals(36,repo.map(viewer,new AlertSearch(bounds,null,null,null,null,"active"),now,500).total());
+            assertEquals(33,repo.map(viewer,new AlertSearch(bounds,null,null,null,null,"active"),now,500).total());
             assertEquals(0,repo.map(viewer,new AlertSearch(bounds,null,null,null,null,"expired"),now,500).total());
-            assertEquals(0,repo.map(viewer,new AlertSearch(bounds,null,null,null,null,"closed"),now,500).total());
+            assertEquals(3,repo.map(viewer,new AlertSearch(bounds,null,null,null,null,"closed"),now,500).total());
             var limited=repo.map(viewer,new AlertSearch(bounds,null,null,null,null,null),now,20);
             assertEquals(36,limited.total());assertEquals(20,limited.items().size());
             var near=repo.map(viewer,new AlertSearch(bounds,new GeoPoint(10.984,-74.291),null,null,null,"active"),now,500);

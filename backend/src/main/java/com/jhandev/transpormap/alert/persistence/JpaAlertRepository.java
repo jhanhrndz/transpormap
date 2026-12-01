@@ -155,7 +155,7 @@ class JpaAlertRepository implements AlertRepository {
             if (sha256.equals(photo.sha256)) return false;
             throw new Conflict();
         }
-        if (!"pending".equals(alert.photoIntent) || alert.closedAt != null) throw new Unavailable();
+        if (!("none".equals(alert.photoIntent) || "pending".equals(alert.photoIntent)) || alert.closedAt != null) throw new Unavailable();
         entityManager.persist(new AlertPhotoEntity(alertId, key, size, sha256));
         alert.photoIntent = "available";
         return true;

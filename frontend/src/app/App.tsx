@@ -13,7 +13,7 @@ import { CorridorSearch } from '../map/CorridorSearch';
 import { useMapAlerts } from '../map/useMapAlerts';
 import { AlertLocationPicker, type LocationPoint } from '../map/AlertLocationPicker';
 import { devicePosition, withinColombiaOutline, type MapViewTarget } from '../map/mapLocation';
-import { createOfflineAccessStore, offlineRevocationKey, OFFLINE_ACCESS_WINDOW_MS, type OfflineSnapshot } from '../offline/offlineAccess';
+import { createOfflineAccessStore, offlineRevocationKey, OFFLINE_ACCESS_WINDOW_MS, rememberOfflineOwner, rememberedOfflineOwner, type OfflineSnapshot } from '../offline/offlineAccess';
 import './app.css';
 import './alert-feed.css';
 import { AlertCard } from '../alerts/AlertCard';
@@ -34,6 +34,16 @@ import { ConfirmationDialog, FeedbackProvider, useFeedback, type Confirmation } 
 
 const RequestTransport = createContext<typeof fetch | undefined>(undefined);
 const authReady = (): AuthStatus => 'ready';
+function cachedAge(timestamp: string) {
+  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(timestamp)) / 60_000));
+  if (!Number.isFinite(minutes)) return 'en una fecha anterior';
+  if (minutes < 1) return 'hace menos de un minuto';
+  if (minutes < 60) return `hace ${minutes} ${minutes === 1 ? 'minuto' : 'minutos'}`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `hace ${hours} ${hours === 1 ? 'hora' : 'horas'}`;
+  const days = Math.floor(hours / 24);
+  return `hace ${days} ${days === 1 ? 'día' : 'días'}`;
+}
 
 type AppProps = { sessionSource?: SessionSource; authController?: AuthController; apiBaseUrl?: string };
 
@@ -43,9 +53,27 @@ export function App(props: AppProps) {
 
 function AppContent({ sessionSource = unavailableSession, authController, apiBaseUrl }: AppProps) {
   const notify = useFeedback();
-  const session = useSyncExternalStore(sessionSource.subscribe, sessionSource.getSnapshot, sessionSource.getSnapshot);
+  const onlineSession = useSyncExternalStore(sessionSource.subscribe, sessionSource.getSnapshot, sessionSource.getSnapshot);
   const authStatus = useSyncExternalStore(sessionSource.subscribe, authController?.getStatus ?? authReady, authController?.getStatus ?? authReady);
+  const [offlineSession, setOfflineSession] = useState<AuthSession | null>(null);
+  useEffect(() => {
+    if (!onlineSession && ['ready', 'expired', 'forbidden'].includes(authStatus)) rememberOfflineOwner(null);
+    if (onlineSession || authStatus !== 'unavailable' || navigator.onLine) { setOfflineSession(null); return; }
+    const owner = rememberedOfflineOwner();
+    let active = true;
+    if (owner) void createOfflineAccessStore().read(owner).then(snapshot => {
+      if (active && snapshot) setOfflineSession({ ...owner, accessToken: '' });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [onlineSession, authStatus]);
+  useEffect(() => {
+    const reconnect = () => { if (offlineSession) void authController?.restore(); };
+    window.addEventListener('online', reconnect);
+    return () => window.removeEventListener('online', reconnect);
+  }, [offlineSession, authController]);
+  const session = onlineSession ?? offlineSession;
   const [signOutInProgress, setSignOutInProgress] = useState(false);
+  const [offlineSignOut, setOfflineSignOut] = useState<Confirmation | null>(null);
   const [accountProfile, setAccountProfile] = useState<{ ownerKey: string; profile: Profile | null }>();
   const ownerKey = session && JSON.stringify([session.issuer, session.subject]);
   const currentProfile = accountProfile?.ownerKey === ownerKey ? accountProfile.profile : null;
@@ -76,7 +104,20 @@ function AppContent({ sessionSource = unavailableSession, authController, apiBas
       <p className="safety desktop-safety"><strong>Por tu seguridad:</strong> no interactúes con la pantalla mientras conduces.</p>
       <div className="topbar-tools">
         <button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={`Cambiar a modo ${theme === 'dark' ? 'claro' : 'oscuro'}`}>{theme === 'dark' ? '☼ Claro' : '◐ Oscuro'}</button>
-        {session && authController && <SignOut key={ownerKey} auth={authController} session={session} profile={currentProfile}
+        {offlineSession && !onlineSession && <button type="button" className="secondary" onClick={() => setOfflineSignOut({
+          title: 'Cerrar acceso offline',
+          description: 'Los reportes pendientes se eliminarán de este dispositivo y no se enviarán. Sin conexión no podemos cerrar tu sesión en el servidor; vuelve a conectarte para cerrarla por completo.',
+          confirmText: 'Eliminar y cerrar',
+          confirm: () => { void (async () => {
+            try {
+              await createSubmissionStore().discardPending(offlineSession);
+              await createOfflineAccessStore().clear(offlineSession);
+              rememberOfflineOwner(null);
+              setOfflineSession(null);
+            } catch { notify('error', 'No se pudo limpiar el dispositivo. Inténtalo de nuevo.'); }
+          })(); },
+        })}>Cerrar acceso offline</button>}
+        {onlineSession && authController && <SignOut key={ownerKey} auth={authController} session={onlineSession} profile={currentProfile}
           onFinishing={setSignOutInProgress} onCleanupFailure={message => notify('error', message)} />}
       </div>
     </header>
@@ -85,6 +126,7 @@ function AppContent({ sessionSource = unavailableSession, authController, apiBas
       {signOutInProgress ? <section className="entry" role="status"><h1>Cerrando sesión</h1><p>Limpiando la copia privada y aplicando la decisión sobre los reportes guardados.</p></section> :
         session && <AccountGate key={ownerKey} session={session} sessionSource={sessionSource} apiBaseUrl={apiBaseUrl} onAccountProfile={setAccountProfile} />}
     </main>
+    {offlineSignOut && <ConfirmationDialog confirmation={offlineSignOut} onClose={() => setOfflineSignOut(null)} />}
   </RequestTransport>;
 }
 
@@ -104,12 +146,18 @@ function AccountGate({ session, sessionSource, apiBaseUrl, onAccountProfile }: {
   const offlineStore = useMemo(() => typeof indexedDB === 'undefined' ? null : createOfflineAccessStore(), []);
   const denyAccess = useCallback(async () => {
     gateGeneration.current++;
+    rememberOfflineOwner(null);
     await offlineStore?.clear({ issuer: session.issuer, subject: session.subject }).catch(() => {});
     setProfile(null); setOfflineSnapshot(null); setState('denied');
   }, [offlineStore, session.issuer, session.subject]);
   const showRevokedAccess = useCallback(() => { gateGeneration.current++; setProfile(null); setOfflineSnapshot(null); setState('denied'); }, []);
   const expireOfflineAccess = useCallback(() => { setProfile(null); setOfflineSnapshot(null); setState('expired'); }, []);
   const revalidate = useCallback(() => { setState('loading'); setAttempt(value => value + 1); }, []);
+  useEffect(() => {
+    const reconnect = () => { if (state === 'offline' && session.accessToken) revalidate(); };
+    window.addEventListener('online', reconnect);
+    return () => window.removeEventListener('online', reconnect);
+  }, [state, session.accessToken, revalidate]);
   useEffect(() => {
     const key = offlineRevocationKey(owner);
     const onStorage = (event: StorageEvent) => { if (event.key === key && event.newValue !== null) showRevokedAccess(); };
@@ -124,7 +172,7 @@ function AccountGate({ session, sessionSource, apiBaseUrl, onAccountProfile }: {
     Promise.resolve().then(async () => {
       const validationMark = offlineStore ? await offlineStore.captureValidationMark(owner).catch(() => JSON.stringify([offlineStore.revocationMark(owner), ''])) : '';
       if (!active || generation !== gateGeneration.current) return null;
-      if (!apiBaseUrl) throw new Error('La API no está configurada.');
+      if (!apiBaseUrl || !session.accessToken) throw new Error('La API no está disponible.');
       const value = await createAlertsApi(apiBaseUrl, transport).profile(session.accessToken);
       return { validationMark, value };
     }).then(async result => {
@@ -138,7 +186,7 @@ function AccountGate({ session, sessionSource, apiBaseUrl, onAccountProfile }: {
       if (!active || generation !== gateGeneration.current) return;
       if ((!accepted && !validationStorageFailed) || (validationStorageFailed && offlineStore.revocationMark(owner).split('|').some(Boolean))) { await denyAccess(); return; }
       const saved = validationStorageFailed ? undefined : await offlineStore.read(owner).catch(() => undefined);
-      if (active && generation === gateGeneration.current) { setProfile(value); setOfflineSnapshot(saved ?? null); setState('ready'); }
+      if (active && generation === gateGeneration.current) { if (saved) rememberOfflineOwner(owner); setProfile(value); setOfflineSnapshot(saved ?? null); setState('ready'); }
     }).catch(async error => {
       if (!active || generation !== gateGeneration.current) return;
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
@@ -152,7 +200,7 @@ function AccountGate({ session, sessionSource, apiBaseUrl, onAccountProfile }: {
     return () => { active = false; };
   }, [apiBaseUrl, session.accessToken, attempt, owner.issuer, owner.subject, offlineStore, denyAccess]);
   if ((state === 'ready' || state === 'offline') && profile) return <>
-    <Workspace session={session} sessionSource={sessionSource} apiBaseUrl={apiBaseUrl} profile={profile} onProfileSaved={setProfile} profileAlias={profile.alias} profileRole={profile.role} offlineMode={state === 'offline'} offlineSnapshot={offlineSnapshot} onOfflineSnapshot={setOfflineSnapshot} onOfflineExpired={expireOfflineAccess} onDenied={denyAccess} onRevalidate={revalidate} />
+    <Workspace session={session} sessionSource={sessionSource} apiBaseUrl={apiBaseUrl} profile={profile} onProfileSaved={setProfile} profileAlias={profile.alias} profileRole={state === 'offline' ? 'user' : profile.role} offlineMode={state === 'offline'} offlineSnapshot={offlineSnapshot} onOfflineSnapshot={setOfflineSnapshot} onOfflineExpired={expireOfflineAccess} onDenied={denyAccess} onRevalidate={revalidate} />
   </>;
   if (state === 'denied') return <section className="entry" role="alert"><h1>Tu cuenta no tiene permiso</h1><p>Cierra sesión desde la barra superior e inicia con otra cuenta, o vuelve a comprobar el acceso.</p><button className="secondary" type="button" onClick={revalidate}>Reintentar comprobación</button></section>;
   if (state === 'expired') return <section className="entry" role="alert"><h1>La sesión offline venció</h1><p>Conéctate a internet y vuelve a validar la cuenta para consultar datos y enviar reportes guardados.</p><button className="secondary" onClick={() => { setState('loading'); setAttempt(value => value + 1); }}>Reintentar validación</button></section>;
@@ -209,19 +257,20 @@ function SignOut({ auth, session, profile, onFinishing, onCleanupFailure }: {
     if (pending && dialog && !dialog.open) dialog.showModal();
     else if (!pending && dialog?.open) dialog.close();
   }, [pending]);
-  async function finishSignOut(discard: boolean) {
+  async function finishSignOut() {
     if (inFlight.current) return;
     inFlight.current = true;
     onFinishing(true);
     try {
       const owner = { issuer: session.issuer, subject: session.subject };
       await auth.signOut();
+      rememberOfflineOwner(null);
       await createOfflineAccessStore().clear(owner);
-      if (discard) await createSubmissionStore().discardPending(owner);
+      await createSubmissionStore().discardPending(owner);
       setPending(null);
     } catch {
       if (auth.getSnapshot() === null) {
-        onCleanupFailure('La sesión se cerró, pero no se pudo completar la limpieza local. Los reportes que no se descartaron siguen aislados por cuenta y podrás revisarlos al volver a iniciar sesión.');
+        onCleanupFailure('La sesión se cerró, pero no se pudo completar la limpieza local. Vuelve a iniciar sesión para revisar los reportes guardados.');
         setPending(null);
       } else notify('error', 'No se pudo cerrar sesión. Conservamos los reportes y la sesión; vuelve a intentarlo.');
     } finally { inFlight.current = false; onFinishing(false); }
@@ -229,10 +278,11 @@ function SignOut({ auth, session, profile, onFinishing, onCleanupFailure }: {
   async function beginSignOut() {
     if (inFlight.current) return;
     try {
-      const records = await createSubmissionStore().listPending({ issuer: session.issuer, subject: session.subject });
+      const records = (await createSubmissionStore().listPending({ issuer: session.issuer, subject: session.subject }))
+        .filter(record => record.status !== 'accepted' || ['pending', 'sending', 'uncertain', 'rejected'].includes(record.photoStatus));
       if (records.length) { setPending(records); return; }
-      await finishSignOut(false);
-    } catch { await finishSignOut(false); }
+      await finishSignOut();
+    } catch { await finishSignOut(); }
   }
   function cancelSignOut() {
     dialogRef.current?.close();
@@ -251,10 +301,9 @@ function SignOut({ auth, session, profile, onFinishing, onCleanupFailure }: {
     {pending && <dialog ref={dialogRef} aria-labelledby="signout-title" className="signout-dialog"
       onCancel={event => { event.preventDefault(); if (!inFlight.current) cancelSignOut(); }}>
       <h2 id="signout-title">Cerrar sesión</h2>
-      <p>{pending.length} {pending.length === 1 ? 'reporte pendiente' : 'reportes pendientes'} de esta cuenta. Puedes conservarlos para recuperarlos al volver a iniciar sesión o descartarlos ahora.</p>
+      <p>{pending.length} {pending.length === 1 ? 'reporte pendiente' : 'reportes pendientes'} de esta cuenta se eliminarán de este dispositivo al cerrar sesión.</p>
       {uncertainCount > 0 && <p role="alert">{uncertainCount} {uncertainCount === 1 ? 'reporte tiene' : 'reportes tienen'} resultado incierto. El servidor pudo haberlos recibido; descartarlos borra la copia local y no retira una alerta que ya se hubiera publicado.</p>}
-      <button className="primary" type="button" onClick={() => void finishSignOut(false)}>Cerrar sesión y conservar pendientes</button>
-      <button className="secondary" type="button" onClick={() => void finishSignOut(true)}>Descartar pendientes y cerrar sesión</button>
+      <button className="secondary" type="button" onClick={() => void finishSignOut()}>Descartar pendientes y cerrar sesión</button>
       <button className="secondary" type="button" onClick={cancelSignOut}>Cancelar</button>
     </dialog>}
   </div>;
@@ -408,7 +457,48 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
     center: nearbyCenter, corridor, version: version + mapRevision + liveRevision, onDenied,
   });
   const generalQuery = !nearbyCenter && !corridor && !filters.category && !filters.severity && !filters.status;
-  const uncertainSubmissionCount = pending?.filter(record => record.status === 'uncertain').length ?? 0;
+
+  useEffect(() => {
+    if (!baseUrl || !browserOnline || offlineMode || usingCachedFeed || !pending || !session.accessToken) return;
+    const queued = pending.filter(record => record.automatic && ['prepared', 'sending', 'uncertain'].includes(record.status));
+    if (!queued.length) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const store = createSubmissionStore();
+    const coordinator = createSubmissionCoordinator(store, createBrowserSubmissionLock());
+    async function flush() {
+      for (const record of queued) {
+        if (cancelled) return;
+        const current = sessionSource.getSnapshot();
+        if (!current || current.issuer !== owner.issuer || current.subject !== owner.subject) return;
+        try {
+          const attempt = await coordinator.sendAutomatic(owner, record.clientReportId, async snapshot => {
+            try {
+              const result = await createAlertsApi(baseUrl!, transport).create(current.accessToken, snapshot) as { id: string };
+              return { kind: 'accepted', alertId: result.id };
+            } catch (error) {
+              if (error instanceof ApiError && (error.status === 400 || error.status === 409)) return { kind: 'rejected' };
+              throw error;
+            }
+          });
+          if (attempt.status !== 'completed') {
+            timer = window.setTimeout(() => { if (!cancelled) void refreshPending(); }, 2000);
+            return;
+          }
+          if (!cancelled && attempt.value.status === 'accepted') notify('success', 'Reporte enviado automáticamente.');
+        } catch (error) {
+          if (error instanceof ApiError && (error.status === 401 || error.status === 403)) { if (!cancelled) onDenied(); return; }
+          const seconds = error instanceof ApiError && error.status === 429 ? error.retryAfterSeconds ?? 60 : 15;
+          timer = window.setTimeout(() => { if (!cancelled) void refreshPending(); }, seconds * 1000);
+          return;
+        }
+        if (!cancelled) await refreshPending();
+      }
+      if (!cancelled) setVersion(value => value + 1);
+    }
+    void flush();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [baseUrl, browserOnline, offlineMode, usingCachedFeed, pending, session.issuer, session.subject, session.accessToken, sessionSource, transport, onDenied, notify]);
   useEffect(() => { offlineSnapshotRef.current = offlineSnapshot; }, [offlineSnapshot]);
   useEffect(() => {
     const update = () => setBrowserOnline(navigator.onLine);
@@ -436,42 +526,16 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
     try {
       const store = createSubmissionStore();
       const owner = { issuer: session.issuer, subject: session.subject };
-      const records = await store.listPending(owner);
-      const coordinator = createSubmissionCoordinator(store, createBrowserSubmissionLock());
-      await Promise.all(records.filter(record => record.status === 'sending')
-        .map(record => coordinator.markInterrupted(owner, record.clientReportId).catch(() => undefined)));
-      await Promise.all(records.filter(record => record.status === 'accepted' && record.photoStatus === 'sending')
-        .map(record => coordinator.markPhotoInterrupted(owner, record.clientReportId).catch(() => undefined)));
       setPending(await store.listPending(owner));
       setStorageError(false);
     } catch { setPending(null); setStorageError(true); }
   }
 
-  async function confirmPublished(reportId: string) {
-    try {
-      const removed = await createSubmissionStore().confirmPublished(owner, reportId);
-      if (!removed) {
-        notify('error', 'El reporte ya no está en revisión incierta; actualizamos su estado.');
-        await refreshPending();
-        return;
-      }
-      notify('success', 'La copia local se borró. La alerta publicada no se modificó.');
-      await refreshPending();
-    } catch {
-      notify('error', 'No se pudo borrar la copia local. El reporte y su evidencia siguen conservados.');
-    }
-  }
   useEffect(() => {
     let active = true;
     Promise.resolve().then(async () => {
       const store = createSubmissionStore();
       const owner = { issuer: session.issuer, subject: session.subject };
-      const records = await store.listPending(owner);
-      const coordinator = createSubmissionCoordinator(store, createBrowserSubmissionLock());
-      await Promise.all(records.filter(record => record.status === 'sending')
-        .map(record => coordinator.markInterrupted(owner, record.clientReportId).catch(() => undefined)));
-      await Promise.all(records.filter(record => record.status === 'accepted' && record.photoStatus === 'sending')
-        .map(record => coordinator.markPhotoInterrupted(owner, record.clientReportId).catch(() => undefined)));
       return store.listPending(owner);
     }).then(records => {
       if (active) setPending(records);
@@ -564,10 +628,6 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
 
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (uncertainSubmissionCount > 0) {
-      notify('error', 'Resuelve primero el resultado incierto de tu reporte anterior antes de publicar otra alerta.');
-      return;
-    }
     if (locating || submitting.current || blocked || pending === null || (browserOnline && !baseUrl)) return;
     if (reportPoint === null) {
       notify('error', 'Coloca el pin en el mapa antes de publicar.');
@@ -590,8 +650,11 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
     let prepared;
     try {
       const file = values.get('photo');
-      if (file instanceof File && file.size > 0) photo = await processPhoto(file);
-      prepared = prepareAlert(draft, undefined, photo ? 'pending' : 'none');
+      if (file instanceof File && file.size > 0) {
+        if (offlineMode || usingCachedFeed || !browserOnline) throw new Error('La foto requiere conexión. Retírala para guardar el reporte.');
+        photo = await processPhoto(file);
+      }
+      prepared = prepareAlert(draft);
     } catch (error) { submitting.current = false; setSending(false); setBlocked(false); notify('error', error instanceof Error ? error.message : 'Revisa los campos del reporte.'); return; }
     let saved = false;
     try {
@@ -601,7 +664,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         if (!access) { onOfflineExpired(); notify('error', 'La autorización offline venció. Conéctate y valida tu cuenta antes de guardar otro reporte.'); return; }
       }
       const store = createSubmissionStore();
-      await store.save(owner, prepared, photo);
+      await store.save(owner, prepared, undefined, true, offlineMode || usingCachedFeed || !browserOnline);
       saved = true;
       const reportId = (JSON.parse(prepared.body) as { clientReportId: string }).clientReportId;
       if (offlineMode || usingCachedFeed || !browserOnline) {
@@ -636,13 +699,13 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         let photoMessage = '';
         let photoFailed = false;
         if (photo) {
-          try { await uploadStoredPhoto(reportId, alertId); photoMessage = ' La foto también se adjuntó.'; }
-          catch {
+          try { await createAlertsApi(targetApiUrl, transport).uploadPhoto(accessToken, alertId, photo); photoMessage = ' La foto también se adjuntó.'; }
+          catch (error) {
             photoFailed = true;
-            const photoState = await store.get(owner, reportId).catch(() => undefined);
-            photoMessage = photoState?.photoStatus === 'rejected'
-              ? ' El servidor rechazó la foto; se conserva en este dispositivo para revisión.'
-              : ' El reporte quedó publicado; la foto permanece guardada para reintentar su carga.';
+            if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+              onOfflineSnapshot(null); onDenied(); setAlerts([]); setListState('denied');
+            }
+            photoMessage = ' El reporte quedó publicado, pero no se pudo adjuntar la foto.';
           }
         }
         notify(photoFailed ? 'error' : 'success', `Alerta publicada.${photoMessage}`);
@@ -661,96 +724,11 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
         onOfflineSnapshot(null); onDenied(); setAlerts([]); setListState('denied');
         }
-      notify('error', saved ? 'No se pudo confirmar el envío. Conservamos el intento y no lo enviaremos de nuevo automáticamente.' : 'No se pudo guardar el reporte. Conserva el contenido visible y vuelve a intentarlo cuando el almacenamiento esté disponible.');
+      notify('error', saved ? `No se pudo confirmar el envío. El reporte se reintentará automáticamente.${photo ? ' La foto no se guardó.' : ''}` : 'No se pudo guardar el reporte. Conserva el contenido visible y vuelve a intentarlo cuando el almacenamiento esté disponible.');
       await refreshPending();
+      if (saved) { clearComposer(); composerDialog.current?.close(); }
       setBlocked(false);
     } finally { submitting.current = false; setSending(false); }
-  }
-
-  async function sendPrepared(reportId: string) {
-    if (!browserOnline || offlineMode || usingCachedFeed || !baseUrl || sending || blocked) return;
-    const targetApiUrl = baseUrl;
-    setSending(true); setBlocked(true);
-    try {
-      const store = createSubmissionStore();
-      const result = await createSubmissionCoordinator(store, createBrowserSubmissionLock()).runClassified(owner, reportId, async snapshot => {
-        const current = sessionSource.getSnapshot();
-        if (!current || current.issuer !== owner.issuer || current.subject !== owner.subject || current.accessToken !== accessToken) throw new Error('La sesión ha cambiado.');
-        try { const result = await createAlertsApi(targetApiUrl, transport).create(accessToken, snapshot) as { id: string }; return { kind: 'accepted' as const, value: result.id, alertId: result.id }; }
-        catch (error) {
-          if (error instanceof ApiError && error.status === 400) return { kind: 'rejected' as const, value: null };
-          if (error instanceof ApiError && error.status === 429) return { kind: 'rejected' as const, value: 'rate-limited' };
-          throw error;
-        }
-      });
-      if (result.status === 'completed' && result.value.status === 'accepted') {
-        const alertId = result.value.value;
-        if (!alertId) throw new Error('La alerta se aceptó sin devolver una identidad válida.');
-        const submission = await store.get(owner, reportId);
-        let photoMessage = '';
-        let photoFailed = false;
-        if (submission?.photoStatus === 'pending') {
-          try { await uploadStoredPhoto(reportId, alertId); photoMessage = ' La foto también se adjuntó.'; }
-          catch {
-            photoFailed = true;
-            const photoState = await store.get(owner, reportId).catch(() => undefined);
-            photoMessage = photoState?.photoStatus === 'rejected'
-              ? ' El servidor rechazó la foto; se conserva en este dispositivo para revisión.'
-              : ' La alerta quedó enviada; la foto sigue pendiente y puede reintentarse.';
-          }
-        }
-        notify(photoFailed ? 'error' : 'success', `Reporte enviado.${photoMessage}`);
-        feedGeneration.current++; setVersion(value => value + 1);
-      } else if (result.status === 'completed' && result.value.status === 'rejected') notify('error', result.value.value === 'rate-limited'
-        ? 'Alcanzaste el límite de publicaciones por hora. El reporte no se envió; espera antes de intentarlo de nuevo.'
-        : 'El servidor rechazó el reporte guardado. Puedes revisarlo y corregirlo.');
-      else notify('error', 'El reporte no se envió porque ya no estaba disponible para envío.');
-    } catch (error) {
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-        onOfflineSnapshot(null); onDenied(); setAlerts([]); setListState('denied');
-      }
-      notify('error', 'No se pudo confirmar el envío. El reporte quedó en revisión y no se repetirá automáticamente.');
-    } finally { await refreshPending(); setBlocked(false); setSending(false); }
-  }
-
-  async function uploadStoredPhoto(reportId: string, alertId: string) {
-    if (!baseUrl || !browserOnline || offlineMode || usingCachedFeed) throw new Error('La foto requiere conexión y validación en línea.');
-    const store = createSubmissionStore();
-    const lock = createBrowserSubmissionLock();
-    const result = await lock.run(owner, `photo-${reportId}`, async () => {
-      if (!await store.claimPhoto(owner, reportId)) throw new Error('La foto ya se está procesando o no está pendiente.');
-      try {
-        const photo = await store.getPhoto(owner, reportId);
-        if (!photo) throw new Error('No se encontró la foto guardada.');
-        const current = sessionSource.getSnapshot();
-        if (!current || current.issuer !== owner.issuer || current.subject !== owner.subject || current.accessToken !== accessToken) throw new Error('La sesión cambió antes de cargar la foto.');
-        await createAlertsApi(baseUrl, transport).uploadPhoto(accessToken, alertId, photo);
-        await store.markPhotoUploaded(owner, reportId);
-      } catch (error) {
-        const definitive = error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 403, 408, 429].includes(error.status);
-        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-          onOfflineSnapshot(null); onDenied(); setAlerts([]); setListState('denied');
-        }
-        if (definitive) await store.markPhotoRejected(owner, reportId).catch(() => {});
-        else await store.markPhotoUncertain(owner, reportId).catch(() => {});
-        throw error;
-      }
-    });
-    if (result.status !== 'completed') throw new Error('La foto ya está en proceso en otra pestaña.');
-    await refreshPending();
-  }
-
-  async function retryPhoto(reportId: string, alertId: string) {
-    if (sending || blocked || !browserOnline) return;
-    setSending(true); setBlocked(true);
-    try { await uploadStoredPhoto(reportId, alertId); notify('success', 'Foto adjuntada a la alerta.'); }
-    catch {
-      const photoState = await createSubmissionStore().get(owner, reportId).catch(() => undefined);
-      notify('error', photoState?.photoStatus === 'rejected'
-        ? 'El servidor rechazó la foto. Se conserva en este dispositivo para revisión y no se reintentará.'
-        : 'No se confirmó la carga. Conservamos la foto y no la reintentamos automáticamente.');
-    }
-    finally { await refreshPending(); setBlocked(false); setSending(false); }
   }
 
   async function loadMore() {
@@ -983,7 +961,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
           {searchScope && !usingCachedFeed && <p>Total de la búsqueda · {searchScope}</p>}
         </div>
       </>}>
-        {(offlineMode || usingCachedFeed) && <aside className="offline-notice" role="status"><strong>Consulta offline de solo lectura</strong><p>{offlineSnapshot?.alertsCachedAt ? `Estas alertas se guardaron para tu cuenta el ${new Date(offlineSnapshot.alertsCachedAt).toLocaleString()}.` : 'No había un listado general disponible para guardar.'} La sesión se validó en línea el {offlineSnapshot?.validatedAt ? new Date(offlineSnapshot.validatedAt).toLocaleString() : 'en una fecha anterior'}. La sesión offline vence siete días después de esa validación.</p><p>Sin conexión no se actualizan confirmaciones ni se consultan alertas por cercanía.</p><button className="secondary" type="button" onClick={onRevalidate}>Revalidar conexión</button></aside>}
+        {(offlineMode || usingCachedFeed) && <aside className="offline-notice" role="status"><strong>Consulta offline de solo lectura</strong><p>{offlineSnapshot?.alertsCachedAt ? `Datos guardados ${cachedAge(offlineSnapshot.alertsCachedAt)}.` : 'No había un listado general disponible para guardar.'} La sesión se validó en línea el {offlineSnapshot?.validatedAt ? new Date(offlineSnapshot.validatedAt).toLocaleString() : 'en una fecha anterior'}. La sesión offline vence siete días después de esa validación.</p><p>Sin conexión no se actualizan confirmaciones ni se consultan alertas por cercanía.</p><button className="secondary" type="button" onClick={onRevalidate}>Revalidar conexión</button></aside>}
         {listState === 'loading' && <p role="status">Consultando alertas…</p>}
         {listState === 'error' && <p role="alert">No fue posible consultar las alertas. Revisa tu conexión e intenta actualizar.</p>}
         {listState === 'ready' && displayedAlerts.length === 0 && <p className="empty">{searchScope ? 'No hay alertas en esta búsqueda.' : 'Todavía no hay alertas disponibles.'}</p>}
@@ -1013,14 +991,14 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         {!baseUrl && <p role="alert">El servicio de alertas aún no está configurado.</p>}
         {storageError && <p role="alert">No se pueden revisar los reportes guardados. La publicación está deshabilitada para evitar duplicados.</p>}
         {pending === null && !storageError && <p role="status">Revisando reportes guardados…</p>}
-        {composerOpen && pending && pending.length > 0 && <section aria-labelledby="pending-title"><h3 id="pending-title">Reportes pendientes de revisión</h3><p>Conservamos los reportes y no los enviamos de nuevo automáticamente. Los reportes rechazados se pueden usar como referencia para crear uno corregido.</p>{uncertainSubmissionCount > 0 && <p role="alert">Antes de publicar otra alerta, revisa si este reporte ya aparece. Si confirmas que está publicado, puedes borrar explícitamente su copia local.</p>}<ul>{pending.map(record => <PendingReport key={record.clientReportId} record={record} canSend={record.status === 'prepared' && browserOnline && !offlineMode && !usingCachedFeed} canRetryPhoto={record.status === 'accepted' && !!record.alertId && ['pending', 'uncertain', 'sending'].includes(record.photoStatus) && browserOnline && !offlineMode && !usingCachedFeed} sending={sending} send={() => sendPrepared(record.clientReportId)} retryPhoto={() => { if (record.alertId) void retryPhoto(record.clientReportId, record.alertId); }} confirmPublished={() => void confirmPublished(record.clientReportId)} />)}</ul></section>}
+        {composerOpen && pending && pending.length > 0 && <section aria-labelledby="pending-title"><h3 id="pending-title">Reportes guardados</h3><p>Los reportes guardados sin conexión se envían automáticamente al recuperar la conexión. Los registros anteriores se conservan en este dispositivo.</p><ul>{pending.map(record => <PendingReport key={record.clientReportId} record={record} />)}</ul></section>}
         <form ref={composerForm} onSubmit={publish} onChange={() => { composerDirty.current = true; }}>
           <div className="composer-fields">
           <label>Título<input name="title" autoFocus required minLength={5} maxLength={100} /></label>
           <label>Descripción<textarea name="description" required minLength={10} maxLength={500} rows={3} /></label>
           <label>Tipo de alerta<select name="category" required><option value="poor_road">Vía en mal estado</option><option value="full_closure">Cierre total</option><option value="partial_closure">Cierre parcial</option><option value="accident">Accidente</option><option value="landslide_flood">Derrumbe o inundación</option><option value="roadworks">Obras</option><option value="freight_restriction">Restricción de carga</option></select></label>
           <div className="field-pair"><label>Impacto<select name="impact"><option value="unknown">Desconocido</option><option value="open">Abierta</option><option value="partial">Paso parcial</option><option value="closed">Cerrada</option></select></label><label>Severidad<select name="severity"><option value="unknown">Desconocida</option><option value="low">Baja</option><option value="medium">Media</option><option value="high">Alta</option></select></label></div>
-          <label>Foto opcional<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={sending || blocked} /><span className="hint">Se conserva en este dispositivo hasta la carga. Se convierte a JPEG, elimina metadatos y se limita a 5 MiB.</span></label>
+          <label>Foto opcional<input name="photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={sending || blocked || offlineMode || usingCachedFeed || !browserOnline} /><span className="hint">La foto requiere conexión. Se convierte a JPEG, elimina metadatos y se limita a 5 MiB.</span></label>
           </div>
           <div className="composer-location">
           {composerOpen && <AlertLocationPicker point={reportPoint} onPointChange={value => { composerDirty.current = true; setReportPoint(value); }}
@@ -1029,7 +1007,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
           </div>
           <div className="composer-submit">
           <p className="hint report-time-note">La fecha y hora se registran automáticamente al guardar el reporte.</p>
-          <button className="primary" type="submit" disabled={locating || sending || blocked || pending === null || uncertainSubmissionCount > 0 || (browserOnline && !baseUrl)}>{sending ? 'Enviando…' : offlineMode || usingCachedFeed || !browserOnline ? 'Guardar para enviar' : 'Publicar alerta'}</button>
+          <button className="primary" type="submit" disabled={locating || sending || blocked || pending === null || (browserOnline && !baseUrl)}>{sending ? 'Enviando…' : offlineMode || usingCachedFeed || !browserOnline ? 'Guardar para enviar' : 'Publicar alerta'}</button>
           </div>
         </form>
       </dialog>
@@ -1038,13 +1016,13 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         confirm: () => { clearComposer(); composerDialog.current?.close(); },
       }} />}
     </div>
-      {activeSection === 'mine' && <section className="mine-screen panel"><MyReportsHistory apiBaseUrl={baseUrl} accessToken={accessToken} transport={transport} online={browserOnline && !offlineMode} revision={version} onDenied={onDenied} onAlertChanged={applyAlertLifecycle} /><div className="section-heading pending-heading"><div><p className="eyebrow">Almacenamiento local</p><h2>Borradores y envíos pendientes</h2></div><span className="count-badge">{pending?.length ?? '—'}</span></div>{storageError && <p role="alert">No fue posible leer el almacenamiento local.</p>}{pending?.length === 0 && <p className="empty">No tienes borradores locales pendientes.</p>}{pending && pending.length > 0 && <><p className="hint">Los reportes guardados no se envían automáticamente al recuperar conexión. Revisa cada estado antes de reintentar.</p><ul className="pending-list">{pending.map(record => <PendingReport key={record.clientReportId} record={record} canSend={record.status === 'prepared' && browserOnline && !offlineMode && !usingCachedFeed} canRetryPhoto={record.status === 'accepted' && !!record.alertId && ['pending', 'uncertain', 'sending'].includes(record.photoStatus) && browserOnline && !offlineMode && !usingCachedFeed} sending={sending} send={() => sendPrepared(record.clientReportId)} retryPhoto={() => { if (record.alertId) void retryPhoto(record.clientReportId, record.alertId); }} confirmPublished={() => void confirmPublished(record.clientReportId)} />)}</ul></>}</section>}
+      {activeSection === 'mine' && <section className="mine-screen panel"><MyReportsHistory apiBaseUrl={baseUrl} accessToken={accessToken} transport={transport} online={browserOnline && !offlineMode} revision={version} onDenied={onDenied} onAlertChanged={applyAlertLifecycle} /><div className="section-heading pending-heading"><div><p className="eyebrow">Almacenamiento local</p><h2>Borradores y envíos pendientes</h2></div><span className="count-badge">{pending?.length ?? '—'}</span></div>{storageError && <p role="alert">No fue posible leer el almacenamiento local.</p>}{pending?.length === 0 && <p className="empty">No tienes borradores locales pendientes.</p>}{pending && pending.length > 0 && <><p className="hint">Los reportes guardados sin conexión se envían automáticamente al recuperar la conexión. Los reportes anteriores conservan su estado de revisión.</p><ul className="pending-list">{pending.map(record => <PendingReport key={record.clientReportId} record={record} />)}</ul></>}</section>}
       {activeSection === 'moderation' && profileRole === 'admin' && baseUrl &&
         <ModerationWorkspace apiBaseUrl={baseUrl} accessToken={accessToken} transport={transport} onDenied={onDenied}
           onDecision={() => setVersion(value => value + 1)} />}
-      {activeSection === 'profile' && <section className="profile-screen panel"><div className="profile-intro"><span className="avatar avatar-large">{profileAlias.slice(0, 1).toUpperCase()}</span><div><p className="eyebrow">Cuenta TransporMap</p><h2>{profileAlias}</h2><p>{profileRole === 'admin' ? 'Administrador y moderador' : 'Transportista registrado'}</p></div></div><ProfileSettings session={session} profile={profile} apiBaseUrl={apiBaseUrl} onSaved={onProfileSaved} onDenied={onDenied} />
+      {activeSection === 'profile' && <section className="profile-screen panel"><div className="profile-intro"><span className="avatar avatar-large">{profileAlias.slice(0, 1).toUpperCase()}</span><div><p className="eyebrow">Cuenta TransporMap</p><h2>{profileAlias}</h2><p>{profileRole === 'admin' ? 'Administrador y moderador' : 'Transportista registrado'}</p></div></div>{!offlineMode && <ProfileSettings session={session} profile={profile} apiBaseUrl={apiBaseUrl} onSaved={onProfileSaved} onDenied={onDenied} />}
         <ProfileReputation apiBaseUrl={baseUrl} accessToken={accessToken} transport={transport} online={browserOnline && !offlineMode} onDenied={onDenied} />
-        <div className="profile-facts"><div><span>Sesión</span><strong>Autenticada</strong></div><div><span>Estado de red</span><strong>{browserOnline && !offlineMode ? 'En línea' : 'Consulta offline'}</strong></div><div><span>Datos de demo</span><strong>Sintéticos</strong></div></div><button type="button" className="secondary" onClick={onRevalidate}>Revalidar acceso</button></section>}
+        <div className="profile-facts"><div><span>Sesión</span><strong>{offlineMode ? 'Acceso guardado sin validación actual' : 'Autenticada'}</strong></div><div><span>Estado de red</span><strong>{browserOnline && !offlineMode ? 'En línea' : 'Consulta offline'}</strong></div><div><span>Datos de demo</span><strong>Sintéticos</strong></div></div><button type="button" className="secondary" onClick={onRevalidate}>Revalidar acceso</button></section>}
     </div>
   </div>;
 }
@@ -1120,8 +1098,7 @@ function ConfirmationControls({ alert, change }: {
   </>;
 }
 
-function PendingReport({ record, canSend, canRetryPhoto, sending, send, retryPhoto, confirmPublished }: { record: StoredSubmission; canSend: boolean; canRetryPhoto: boolean; sending: boolean; send: () => void; retryPhoto: () => void; confirmPublished: () => void }) {
-  const [confirmingPublished, setConfirmingPublished] = useState(false);
+function PendingReport({ record }: { record: StoredSubmission }) {
   const createdAt = Date.parse(record.createdAt);
   const needsAgeReminder = Number.isFinite(createdAt) && Date.now() - createdAt >= 30 * 24 * 60 * 60 * 1000;
   let body: Record<string, unknown> = {};
@@ -1133,15 +1110,9 @@ function PendingReport({ record, canSend, canRetryPhoto, sending, send, retryPho
     <p>Categoría: {typeof body.category === 'string' ? body.category : 'No disponible'}</p>
     <p>Impacto: {typeof body.impact === 'string' ? body.impact : 'No disponible'}; severidad: {typeof body.severity === 'string' ? body.severity : 'No disponible'}</p>
     <p>Ubicación: {body.location && typeof body.location === 'object' && 'latitude' in body.location && 'longitude' in body.location ? `${body.location.latitude}, ${body.location.longitude}` : 'No disponible'}</p>
-    <p>Estado: {record.status === 'rejected' ? 'rechazado; puedes revisar sus datos y crear un nuevo reporte corregido' : record.status === 'prepared' ? 'guardado sin enviar' : record.status === 'sending' ? 'envío interrumpido o en curso' : record.status === 'accepted' ? 'alerta enviada' : 'resultado incierto'}</p>
-    {record.status === 'uncertain' && <p role="status">El servidor pudo haber guardado este reporte. Comprueba primero el mapa o las publicaciones; no se reenviará automáticamente para evitar duplicados.</p>}
-    {record.status === 'uncertain' && <button className="secondary" type="button" onClick={() => setConfirmingPublished(true)}>Ya encontré la alerta publicada</button>}
-    {record.status === 'uncertain' && confirmingPublished && <ConfirmationDialog onClose={() => setConfirmingPublished(false)} confirmation={{
-      title: 'Confirmar que ya está publicada', description: 'Se borrarán solo el reporte y la foto guardados en este dispositivo. La alerta del servidor seguirá publicada.',
-      confirmText: 'Sí, borrar copia local', confirm: confirmPublished,
-    }} />}
-    {record.photoStatus !== 'none' && <p>Foto: {record.photoStatus === 'available' ? 'adjuntada' : record.photoStatus === 'pending' ? 'pendiente de envío' : record.photoStatus === 'uncertain' ? 'resultado incierto; requiere reintento manual' : record.photoStatus === 'sending' ? 'carga en curso' : record.photoStatus === 'rejected' ? 'rechazada por el servidor; copia local conservada para revisión' : 'en espera de que se envíe el reporte'}</p>}
-    {record.status === 'prepared' && <button className="secondary" type="button" disabled={!canSend || sending} onClick={send}>{sending ? 'Enviando…' : 'Enviar reporte guardado'}</button>}
-    {canRetryPhoto && <button className="secondary" type="button" disabled={sending} onClick={retryPhoto}>{sending ? 'Cargando foto…' : 'Reintentar carga de foto'}</button>}
+    <p>Estado: {record.status === 'rejected' ? 'rechazado; puedes revisar sus datos y crear un nuevo reporte corregido' : record.status === 'prepared' || (record.automatic && record.status === 'uncertain') ? 'guardado' : record.status === 'sending' ? 'enviando' : record.status === 'accepted' ? 'alerta enviada' : 'resultado incierto'}</p>
+    {!record.automatic && record.status === 'uncertain' && <p role="status">El servidor pudo haber guardado este reporte anterior. No se reenviará automáticamente.</p>}
+    {!record.automatic && <p>Registro anterior conservado en este dispositivo; no se enviará automáticamente.</p>}
+    {record.photo && <p>La foto anterior sigue guardada en este dispositivo.</p>}
   </li>;
 }
