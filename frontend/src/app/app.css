@@ -673,7 +673,10 @@ input:focus, textarea:focus, select:focus { border-color: #43a5a2; }
 .alert-post .confirmation-actions button[aria-pressed="true"] { border-color: #4b9b78; color: #d3f1dc; background: #233b2f; }
 .alert-post .alert-report { margin-top: 10px; }
 .mine-screen, .profile-screen { width: 100%; max-width: none; margin: 0; }
-.mine-screen > .alert-list { display: grid; gap: 10px; }
+.personal-history > .alert-list { display: grid; gap: 10px; }
+.personal-history-entry { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: .5rem; }
+.personal-history-entry h3 { overflow-wrap: anywhere; }
+.personal-history > button { min-height: 44px; }
 .profile-screen { padding: clamp(20px, 3vw, 34px); }
 .profile-screen .profile-settings, .profile-screen .profile-facts { width: 100%; max-width: none; }
 
@@ -719,8 +722,8 @@ input:focus, textarea:focus, select:focus { border-color: #43a5a2; }
   max-width: none;
   margin-inline: 0;
 }
-.mine-screen > .alert-list li { padding: 0; border: 0; }
-.mine-screen > .alert-list article { padding: 18px 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); }
+.personal-history > .alert-list li { padding: 0; border: 0; }
+.personal-history > .alert-list article { padding: 18px 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); }
 .landing-entry {
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   align-items: center;

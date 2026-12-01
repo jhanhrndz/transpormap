@@ -60,6 +60,8 @@ public interface AlertRepository {
     List<VisibleAlert> listVisible(UUID account, int limit, Instant before, UUID beforeId, String category,
             String severity) throws SQLException;
 
+    MapResult listOwn(UUID account, int limit, Instant before, UUID beforeId) throws SQLException;
+
     List<VisibleAlert> nearby(UUID account, GeoPoint center, int radiusMeters, Instant now, int limit,
             Instant before, UUID beforeId) throws SQLException;
 

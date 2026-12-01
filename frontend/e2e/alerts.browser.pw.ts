@@ -10,12 +10,46 @@ async function placeReportPin(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.route('**/v1/me/alerts', route => route.fulfill({ json: { items: [], total: 0, nextCursor: null } }));
   await page.route('**/v1/admin/moderation/indicators', route => route.fulfill({ json: { openReports: 0, resolvedReports: 0, hiddenAlerts: 0, suspendedAccounts: 0 } }));
   await page.route('**/tile.openstreetmap.org/**', route => route.abort());
   await page.route('**/v1/alerts/map', route => route.fulfill({ json: { items: [], total: 0, truncated: false } }));
   await page.route('**/v1/alerts', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Conductor', role: 'user' } }));
   await page.route('**/v1/alerts/*/confirmation/me', route => route.fulfill({ json: { isAuthor: false, confirmation: null } }));
+});
+
+test('loads the personal history independently of community filters and advances its own cursor', async ({ page }) => {
+  const driver = 'bfffcf41-d512-479c-b56a-1aac0dbdfb33';
+  const record = (id: string, title: string, status: string, isAuthor = true) => ({
+    id, title, status, isAuthor, description: 'Reporte de prueba', category: 'poor_road', authorAlias: 'Conductor',
+    location: { latitude: 10, longitude: -74 }, observedAt: '2026-11-02T14:30:00Z',
+  });
+  await page.route('**/v1/alerts**', route => {
+    if (new URL(route.request().url()).pathname !== '/v1/alerts') return route.fallback();
+    return route.fulfill({ json: { items: [record(driver, 'Publicación de otra cuenta', 'active', false)], total: 1, nextCursor: null } });
+  });
+  await page.route(/\/v1\/me\/alerts(?:\?.*)?$/, route => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.has('severity')).toBe(false);
+    const cursor = url.searchParams.get('cursor');
+    return route.fulfill({ json: { total: 2, nextCursor: cursor ? null : 'personal-cursor',
+      items: cursor ? [record('bfffcf41-d512-479c-b56a-1aac0dbdfb34', 'Mi alerta vencida', 'expired')] :
+        [record('bfffcf41-d512-479c-b56a-1aac0dbdfb35', 'Mi alerta actual', 'active')] } });
+  });
+  await page.goto('/e2e/alerts-fixture.html#alerts');
+  await expect(page.getByText('Publicación de otra cuenta')).toBeVisible();
+  await page.getByLabel(/Filtrar por severidad/).selectOption('high');
+  await page.getByRole('button', { name: 'Mis reportes', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Mi alerta actual' })).toBeVisible();
+  await expect(page.getByText('Publicación de otra cuenta')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Cargar más reportes' }).click();
+  await expect(page.getByRole('heading', { name: 'Mi alerta vencida' })).toBeVisible();
+  await expect(page.getByText('Vencida', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Mi alerta actual' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Cargar más reportes' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Borradores y envíos pendientes' })).toBeVisible();
+  await expect(page).toHaveURL(/#mine$/);
 });
 
 test('hides private alert data after profile update is denied', async ({ page }) => {

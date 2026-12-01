@@ -9,7 +9,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
+import com.jhandev.transpormap.alert.persistence.AlertRepository;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -25,6 +28,12 @@ import org.springframework.test.web.servlet.MockMvc;
 @WebMvcTest(controllers=AlertController.class, properties="transpormap.api.enabled=true")
 @Import(AlertControllerTest.TestSecurity.class)
 class AlertControllerTest {
+    private static final String ALARM_BODY = """
+            {"clientReportId":"4c5208fa-1cbd-4fa7-aec9-2c306c408f78","title":"Cierre de prueba",
+             "description":"Cierre total por obras.","category":"full_closure","impact":"closed",
+             "severity":"high","location":{"latitude":10.99,"longitude":-74.8},
+             "observedAt":"2026-01-02T09:30:00-05:00","photoIntent":"none"}
+            """;
     @Autowired MockMvc mvc;
     @MockitoBean AlertApplicationService service;
     @MockitoBean JwtDecoder decoder;
@@ -85,15 +94,42 @@ class AlertControllerTest {
         }
     }
 
+    @Test void ownHistoryRequiresAuthenticationAndDoesNotCacheTheResponse() throws Exception {
+        mvc.perform(get("/v1/me/alerts")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+        when(service.listOwn(any(), eq(20), isNull())).thenReturn(new AlertApplicationService.Page(List.of(), null, 0));
+        mvc.perform(get("/v1/me/alerts").with(jwt()))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store, private"))
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.total").value(0));
+        when(service.listOwn(any(), eq(4), eq("foreign"))).thenThrow(new IllegalArgumentException());
+        mvc.perform(get("/v1/me/alerts?limit=4&cursor=foreign").with(jwt()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400));
+        when(service.listOwn(any(), eq(20), isNull())).thenThrow(new AlertRepository.Unavailable());
+        mvc.perform(get("/v1/me/alerts").with(jwt())).andExpect(status().isForbidden());
+    }
+
+    @Test void publicationDistinguishesNewReplayAndConflictResponses() throws Exception {
+        when(service.create(any(), eq("synthetic-publish-key-0001"), any()))
+                .thenReturn(new AlertApplicationService.Created(null, true),
+                        new AlertApplicationService.Created(null, false))
+                .thenThrow(new AlertRepository.Conflict());
+        var request = post("/v1/alerts").with(jwt()).header("Idempotency-Key", "synthetic-publish-key-0001")
+                .contentType("application/json").content(ALARM_BODY);
+        mvc.perform(request).andExpect(status().isCreated());
+        mvc.perform(request).andExpect(status().isOk());
+        mvc.perform(post("/v1/alerts").with(jwt()).header("Idempotency-Key", "synthetic-publish-key-0001")
+                        .contentType("application/json").content(ALARM_BODY.replace("Cierre de prueba", "Cierre diferente")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409));
+    }
+
     @Test void publicationRateLimitIsExplicitAndProvidesRetryAfter() throws Exception {
         when(service.create(any(), anyString(), any())).thenThrow(new com.jhandev.transpormap.alert.persistence.AlertRepository.RateLimited(73));
         mvc.perform(post("/v1/alerts").with(jwt()).header("Idempotency-Key", "synthetic-publish-key-0001")
-                        .contentType("application/json").content("""
-                                {"clientReportId":"4c5208fa-1cbd-4fa7-aec9-2c306c408f78","title":"Cierre de prueba",
-                                 "description":"Cierre total por obras.","category":"full_closure","impact":"closed",
-                                 "severity":"high","location":{"latitude":10.99,"longitude":-74.8},
-                                 "observedAt":"2026-01-02T09:30:00-05:00","photoIntent":"none"}
-                                """))
+                        .contentType("application/json").content(ALARM_BODY))
                 .andExpect(status().isTooManyRequests()).andExpect(header().string("Retry-After", "73"));
     }
 }

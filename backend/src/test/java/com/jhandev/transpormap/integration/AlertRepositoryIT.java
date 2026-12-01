@@ -10,6 +10,7 @@ import com.jhandev.transpormap.identity.persistence.AccountRepository;
 import java.time.Clock;
 import java.time.ZoneOffset;
 import java.util.HashSet;
+import java.util.Set;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -136,6 +137,84 @@ class AlertRepositoryIT {
             statement.executeUpdate();
         }
         assertThrows(AlertRepository.Unavailable.class, () -> repo.listVisible(author, 100));
+    }
+
+    @Test
+    void ownHistoryKeepsAStableAccountBoundCursorAndExcludesHiddenReportsForDrivers() throws Exception {
+        var source = new PGSimpleDataSource();
+        source.setUrl(DATABASE.getJdbcUrl()); source.setUser(DATABASE.getUsername()); source.setPassword(DATABASE.getPassword());
+        var repo = migratedRepository(source, 10);
+        UUID author = UUID.randomUUID(), other = UUID.randomUUID(), administrator = UUID.randomUUID();
+        try (var connection = source.getConnection(); var statement = connection.prepareStatement("""
+                INSERT INTO transpormap_private.tm_account (id, issuer, subject, alias, state, role)
+                VALUES (?, 'https://identity.example.test', ?, 'Demo', 'ACTIVE', ?)
+                """)) {
+            for (UUID account : Set.of(author, other, administrator)) {
+                statement.setObject(1, account);
+                statement.setString(2, account.toString());
+                statement.setString(3, account.equals(administrator) ? "ADMIN" : "USER");
+                statement.executeUpdate();
+            }
+        }
+        Instant now = Instant.parse("2026-06-01T12:00:00Z");
+        UUID expired = publishHistoryAlert(repo, author, now.minusSeconds(100_000), now);
+        UUID active = publishHistoryAlert(repo, author, now, now);
+        UUID closed = publishHistoryAlert(repo, author, now, now);
+        UUID hidden = publishHistoryAlert(repo, author, now, now);
+        UUID otherAlert = publishHistoryAlert(repo, other, now, now);
+        UUID hiddenAdmin = publishHistoryAlert(repo, administrator, now, now);
+        try (var connection = source.getConnection(); var statement = connection.prepareStatement("""
+                UPDATE transpormap_private.tm_alert
+                SET closed_at = CASE WHEN id = ? THEN received_at END,
+                    removed_at = CASE WHEN id <> ? THEN received_at END
+                WHERE id IN (?, ?, ?)
+                """)) {
+            statement.setObject(1, closed);
+            statement.setObject(2, closed);
+            statement.setObject(3, closed);
+            statement.setObject(4, hidden);
+            statement.setObject(5, hiddenAdmin);
+            assertEquals(3, statement.executeUpdate());
+        }
+        var service = new AlertApplicationService(persistence.getBean(AccountRepository.class), repo,
+                Clock.fixed(now.plusSeconds(10), ZoneOffset.UTC));
+        var ownerJwt = historyJwt(author);
+        var first = service.listOwn(ownerJwt, 2, null);
+        assertEquals(3, first.total());
+        assertEquals(2, first.items().size());
+        assertNotNull(first.nextCursor());
+        assertThrows(IllegalArgumentException.class, () -> service.listOwn(historyJwt(other), 2, first.nextCursor()));
+        assertThrows(IllegalArgumentException.class, () -> service.list(ownerJwt, 2, first.nextCursor()));
+        assertEquals(otherAlert, service.listOwn(historyJwt(other), 2, null).items().getFirst().id());
+
+        UUID newer = publishHistoryAlert(repo, author, now, now.plusSeconds(1));
+        var second = service.listOwn(ownerJwt, 2, first.nextCursor());
+        assertEquals(4, second.total());
+        assertNull(second.nextCursor());
+        var items = java.util.stream.Stream.concat(first.items().stream(), second.items().stream()).toList();
+        assertEquals(Set.of(expired, active, closed), Set.copyOf(items.stream().map(AlertApplicationService.View::id).toList()));
+        assertEquals(Set.of("expired", "active", "closed"),
+                Set.copyOf(items.stream().map(AlertApplicationService.View::status).toList()));
+        assertTrue(items.stream().allMatch(AlertApplicationService.View::isAuthor));
+        assertEquals(newer, service.listOwn(ownerJwt, 2, null).items().getFirst().id());
+
+        var adminPage = service.listOwn(historyJwt(administrator), 2, null);
+        assertEquals(1, adminPage.total());
+        assertEquals(hiddenAdmin, adminPage.items().getFirst().id());
+        assertTrue(adminPage.items().getFirst().hidden());
+    }
+
+    private static UUID publishHistoryAlert(AlertRepository repo, UUID author, Instant observed, Instant received)
+            throws Exception {
+        var command = new CreateAlertCommand(UUID.randomUUID(), "Alerta propia", "Prueba del historial personal",
+                AlertCategory.ACCIDENT, RoadImpact.CLOSED, Severity.HIGH, new GeoPoint(10.99, -74.8),
+                observed, PhotoIntent.NONE, null, null, null);
+        return repo.create(author, "own-history-" + UUID.randomUUID(), command, received).id();
+    }
+
+    private static Jwt historyJwt(UUID account) {
+        return Jwt.withTokenValue("test-token").header("alg", "RS256").subject(account.toString())
+                .issuer("https://identity.example.test").build();
     }
 
     @Test

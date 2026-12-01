@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type APIRequestContext } from '@playwright/test';
+import { observeLiveConsole } from './live-console';
 
 test.use({ geolocation: { latitude: 4.711, longitude: -74.072, accuracy: 15 }, permissions: ['geolocation'] });
 
@@ -120,4 +121,74 @@ test('publica una ubicación con referencia y la encuentra tras recargar', async
   await expect(report).toBeVisible();
   await report.getByRole('group', { name: 'Mapa para ubicar la alerta' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath('selector-movil-claro.png') });
+});
+
+test('muestra solo los reportes de la cuenta en el historial real', async ({ page, playwright, baseURL }, info) => {
+  const browserConsole = observeLiveConsole(page);
+  browserConsole.expectHttp('POST', '/v1/auth/session/refresh', 401);
+  const owner = await playwright.request.newContext({ baseURL });
+  const other = await playwright.request.newContext({ baseURL });
+  const key = randomUUID().slice(0, 8);
+  const title = 'Paso alternado en la Ruta 45 · ' + key;
+  const foreignTitle = 'Cierre preventivo en la Ruta 25 · ' + key;
+  const reference = 'Km 25 · peaje';
+  const password = 'RutaDemo-2026!';
+
+  async function publish(client: APIRequestContext, email: string, title: string) {
+    const csrf = await client.get('/v1/auth/csrf');
+    expect(csrf.ok()).toBe(true);
+    const { headerName, token } = await csrf.json();
+    const registration = await client.post('/v1/auth/register', {
+      headers: { [headerName]: token }, data: { alias: 'Conductor ' + key, email, password },
+    });
+    expect(registration.status()).toBe(201);
+    const { accessToken } = await registration.json();
+    const id = randomUUID();
+    const options = {
+      headers: { Authorization: 'Bearer ' + accessToken, 'Idempotency-Key': id },
+      data: { clientReportId: id, title, description: 'Hay señalización de obra y paso en un solo carril.',
+        category: 'poor_road', impact: 'partial', severity: 'medium', photoIntent: 'none',
+        observedAt: new Date().toISOString(), location: { latitude: 4.711, longitude: -74.072 },
+        placeReference: reference },
+    };
+    const publication = await client.post('/v1/alerts', options);
+    expect(publication.status()).toBe(201);
+    const replay = await client.post('/v1/alerts', options);
+    expect(replay.status()).toBe(200);
+    expect((await replay.json()).id).toBe((await publication.json()).id);
+  }
+  try {
+    const email = 'historial-' + key + '@demo.invalid';
+    await publish(owner, email, title);
+    await publish(other, 'otra-cuenta-' + key + '@demo.invalid', foreignTitle);
+    await page.goto('/');
+    await page.getByLabel('Correo electrónico').fill(email);
+    await page.getByLabel('Contraseña', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Iniciar sesión', exact: true }).click();
+    await page.getByRole('button', { name: 'Alertas', exact: true }).click();
+    await expect(page.getByRole('heading', { name: foreignTitle })).toBeVisible();
+    await page.getByLabel(/Filtrar por severidad/).selectOption('high');
+    const history = page.waitForResponse(response => new URL(response.url()).pathname === '/v1/me/alerts' && response.ok());
+    await page.getByRole('button', { name: 'Mis reportes', exact: true }).click();
+    const response = await history;
+    expect(await response.json()).toMatchObject({ total: 1, nextCursor: null, items: [{ title, placeReference: reference, isAuthor: true }] });
+    const personal = page.getByRole('region', { name: 'Mis reportes' });
+    await expect(personal.getByRole('heading', { name: title })).toBeVisible();
+    await expect(personal.getByText(reference)).toBeVisible();
+    await expect(personal.getByText(foreignTitle)).toHaveCount(0);
+    await page.reload();
+    await expect(personal.getByRole('heading', { name: title })).toHaveCount(1);
+    await expect(personal.getByLabel('Total de reportes publicados')).toHaveText('1');
+    await expect(page.getByRole('heading', { name: 'Borradores y envíos pendientes' })).toBeVisible();
+    await expect(page).toHaveURL(/#mine$/);
+    await page.screenshot({ path: info.outputPath('mis-reportes-escritorio-claro.png') });
+    await page.getByRole('button', { name: 'Cambiar a modo oscuro' }).click();
+    await page.screenshot({ path: info.outputPath('mis-reportes-escritorio-oscuro.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: info.outputPath('mis-reportes-movil-oscuro.png') });
+    await page.getByRole('button', { name: 'Cambiar a modo claro' }).click();
+    await page.screenshot({ path: info.outputPath('mis-reportes-movil-claro.png') });
+    expect(await page.locator('body').evaluate(body => body.scrollWidth)).toBeLessThanOrEqual(390);
+    browserConsole.assertClean();
+  } finally { await Promise.all([owner.dispose(), other.dispose()]); }
 });

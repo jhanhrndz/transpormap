@@ -33,6 +33,9 @@ public final class AlertApplicationService {
         public Page(List<View> items, String nextCursor) { this(items, nextCursor, items.size()); }
     }
     public record Created(View alert, boolean created) {}
+    private record Boundary(Instant time, UUID id) {
+        private static final Boundary FIRST = new Boundary(null, null);
+    }
 
     public AlertApplicationService(AccountRepository accounts, AlertRepository alerts, Clock clock) {
         this.accounts=accounts; this.alerts=alerts; this.clock=clock;
@@ -53,20 +56,37 @@ public final class AlertApplicationService {
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("Límite inválido");
         var search = new AlertSearch(AlertSearch.WORLD,null,null,category,severity,status);
         String identity=optional(category)+"|"+optional(severity)+"|"+optional(status)+"|";
-        Instant before=null; UUID beforeId=null;
-        if (cursor != null) {
-            try {
-                if (cursor.length()>200) throw new IllegalArgumentException();
-                String decoded=new String(Base64.getUrlDecoder().decode(cursor),StandardCharsets.UTF_8);
-                if (!decoded.startsWith(identity)) throw new IllegalArgumentException();
-                String[] fields=decoded.substring(identity.length()).split("\\|",-1);
-                if (fields.length != 2) throw new IllegalArgumentException();
-                before=Instant.parse(fields[0]); beforeId=UUID.fromString(fields[1]);
-            } catch (RuntimeException e) { throw new IllegalArgumentException("Cursor inválido"); }
-        }
+        var boundary = decodeBoundary(cursor, identity);
         UUID accountId=account(jwt);
         Instant now=clock.instant();
-        var result=alerts.map(accountId,search,now,limit+1,before,beforeId);
+        var result=alerts.map(accountId,search,now,limit+1,boundary.time(),boundary.id());
+        return page(result, accountId, now, limit, identity);
+    }
+
+    public Page listOwn(Jwt jwt, int limit, String cursor) throws SQLException {
+        if (limit < 1 || limit > 100) throw new IllegalArgumentException("Límite inválido");
+        UUID accountId = account(jwt);
+        String identity = "mine|" + accountId + "|";
+        var boundary = decodeBoundary(cursor, identity);
+        var result = alerts.listOwn(accountId, limit + 1, boundary.time(), boundary.id());
+        return page(result, accountId, clock.instant(), limit, identity);
+    }
+
+    private static Boundary decodeBoundary(String cursor, String identity) {
+        if (cursor == null) return Boundary.FIRST;
+        try {
+            if (cursor.length() > 200) throw new IllegalArgumentException();
+            String decoded = new String(Base64.getUrlDecoder().decode(cursor), StandardCharsets.UTF_8);
+            if (!decoded.startsWith(identity)) throw new IllegalArgumentException();
+            String[] fields = decoded.substring(identity.length()).split("\\|", -1);
+            if (fields.length != 2) throw new IllegalArgumentException();
+            return new Boundary(Instant.parse(fields[0]), UUID.fromString(fields[1]));
+        } catch (IllegalArgumentException | DateTimeParseException e) {
+            throw new IllegalArgumentException("Cursor inválido", e);
+        }
+    }
+
+    private Page page(AlertRepository.MapResult result, UUID accountId, Instant now, int limit, String identity) {
         var records=result.items();
         boolean more=records.size()>limit;
         var visible=more ? records.subList(0,limit) : records;

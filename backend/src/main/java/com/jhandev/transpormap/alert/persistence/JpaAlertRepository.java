@@ -30,17 +30,25 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 @ConditionalOnProperty(name = "transpormap.api.enabled", havingValue = "true")
 class JpaAlertRepository implements AlertRepository {
-    private static final String SELECT_VISIBLE = """
+    private static final String VIEWER_IS_ADMIN = """
+            exists (select 1 from AccountEntity viewer where viewer.id = :account and viewer.role = 'ADMIN')
+            """;
+    private static final String VISIBLE_FOR_ACCOUNT = "(a.removedAt is null or " + VIEWER_IS_ADMIN + ")";
+    private static final String SELECT_FIELDS = """
             select a, author.alias,
                    (select count(*) from AlertConfirmationProjection v where v.alertId = a.id and v.value = 'still_active'),
                    (select count(*) from AlertConfirmationProjection v where v.alertId = a.id and v.value = 'no_longer_active'),
                    (select max(v.updatedAt) from AlertConfirmationProjection v where v.alertId = a.id),
                    mine.value, mine.updatedAt
+            """;
+    private static final String VISIBLE_SOURCE = """
             from AlertEntity a join AccountEntity author on author.id = a.authorId
             left join AlertConfirmationProjection mine on mine.alertId = a.id and mine.voterId = :account
-            where (a.removedAt is null or exists (
-                select 1 from AccountEntity viewer where viewer.id = :account and viewer.role = 'ADMIN'))
-            """;
+            where
+            """ + VISIBLE_FOR_ACCOUNT;
+    private static final String SELECT_VISIBLE = SELECT_FIELDS + VISIBLE_SOURCE;
+    private static final String COUNT_OWN = "select count(*) from AlertEntity owned where owned.authorId = :account"
+            + " and (owned.removedAt is null or " + VIEWER_IS_ADMIN + ")";
     private static final String ORDER = " order by a.receivedAt desc, a.id desc";
 
     private final EntityManager entityManager;
@@ -157,6 +165,23 @@ class JpaAlertRepository implements AlertRepository {
         if (severity != null) query.setParameter("severity", severity);
         if (before != null) query.setParameter("before", before).setParameter("beforeId", beforeId);
         return query.getResultList().stream().map(JpaAlertRepository::visible).toList();
+    }
+
+    @Override
+    public MapResult listOwn(UUID account, int limit, Instant before, UUID beforeId) {
+        validatePaging(limit, before, beforeId);
+        requireActive(account, LockModeType.PESSIMISTIC_READ);
+        // A single snapshot keeps the total and visible rows consistent during moderation.
+        var query = entityManager.createQuery(SELECT_FIELDS + ", (" + COUNT_OWN + ") " + VISIBLE_SOURCE
+                + " and a.authorId = :account"
+                + (before == null ? "" : " and (a.receivedAt, a.id) < (:before, :beforeId)")
+                + ORDER, Object[].class).setParameter("account", account).setMaxResults(limit);
+        if (before != null) query.setParameter("before", before).setParameter("beforeId", beforeId);
+        var records = query.getResultList();
+        long total = records.isEmpty()
+                ? entityManager.createQuery(COUNT_OWN, Long.class).setParameter("account", account).getSingleResult()
+                : (Long) records.getFirst()[7];
+        return new MapResult(records.stream().map(JpaAlertRepository::visible).toList(), total);
     }
 
     @Override

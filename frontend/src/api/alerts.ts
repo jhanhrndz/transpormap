@@ -273,6 +273,13 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
     async list(token: string, cursor?: string, filters: AlertFilters = {}): Promise<AlertPage> {
       return pageOf(await request(token, {}, cursor, '/v1/alerts', filters));
     },
+    async myAlerts(token: string, cursor?: string, signal?: AbortSignal): Promise<AlertPage> {
+      const page = pageOf(await request(token, { signal }, cursor, '/v1/me/alerts'));
+      if (page.total === undefined || page.items.some(item => item.isAuthor !== true)) {
+        throw new Error('El historial de reportes no es válido.');
+      }
+      return page;
+    },
     async detail(token: string, alertId: string): Promise<Alert> {
       const result = await request(token, {}, undefined, `/v1/alerts/${encodeURIComponent(alertId)}`);
       if (!isValidCreatedAlert(result) || (result as Alert).id !== alertId) throw new Error('La alerta recibida no es válida.');

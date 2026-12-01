@@ -85,6 +85,30 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { description: Servicio temporalmente no disponible }
+  /me/alerts:
+    get:
+      operationId: listMyAlerts
+      tags: [Alertas]
+      summary: Consultar el historial de alertas de la cuenta autenticada
+      description: >-
+        Incluye alertas activas, vencidas y cerradas, ordenadas por fecha de recepción e
+        identificador descendentes. Las alertas ocultas solo aparecen para una cuenta ADMIN.
+        El cursor pertenece a la cuenta y no se comparte con el feed público.
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 200 } }
+      responses:
+        '200':
+          description: Página privada del historial propio
+          headers:
+            Cache-Control: { schema: { type: string, example: 'no-store, private' } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AlertPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /me/provision:
     post:
       operationId: provisionMyProfile
