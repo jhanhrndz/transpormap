@@ -274,8 +274,8 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
       if (!validProfile(profile)) throw new Error('El perfil recibido no es válido.');
       return profile;
     },
-    async list(token: string, cursor?: string, filters: AlertFilters = {}): Promise<AlertPage> {
-      return pageOf(await request(token, {}, cursor, '/v1/alerts', filters));
+    async list(token: string, cursor?: string, filters: AlertFilters = {}, signal?: AbortSignal): Promise<AlertPage> {
+      return pageOf(await request(token, { signal }, cursor, '/v1/alerts', filters));
     },
     async myAlerts(token: string, cursor?: string, signal?: AbortSignal): Promise<AlertPage> {
       const page = pageOf(await request(token, { signal }, cursor, '/v1/me/alerts'));
@@ -303,14 +303,14 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
       if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) throw new Error('La reputación recibida no es válida.');
       return count;
     },
-    async nearby(token: string, center: { latitude: number; longitude: number }, cursor?: string, filters: AlertFilters = {}): Promise<AlertPage> {
+    async nearby(token: string, center: AlertPoint, cursor?: string, filters: AlertFilters = {}, signal?: AbortSignal): Promise<AlertPage> {
       if (!validLocation(center)) throw new Error('Las coordenadas no son válidas.');
       const body = { center, radiusMeters: NEARBY_RADIUS_METERS, limit: 25, ...(cursor ? { cursor } : {}), ...filters };
-      return pageOf(await request(token, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }, undefined, '/v1/alerts/nearby'));
+      return pageOf(await request(token, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, signal }, undefined, '/v1/alerts/nearby'));
     },
-    async corridor(token: string, corridor: AlertCorridor, cursor?: string, filters: AlertFilters = {}): Promise<AlertPage> {
+    async corridor(token: string, corridor: AlertCorridor, cursor?: string, filters: AlertFilters = {}, signal?: AbortSignal): Promise<AlertPage> {
       return pageOf(await request(token, { method: 'POST', body: JSON.stringify({ ...corridor, ...filters, cursor }),
-        headers: { 'Content-Type': 'application/json' } }, undefined, '/v1/alerts/corridor'));
+        headers: { 'Content-Type': 'application/json' }, signal }, undefined, '/v1/alerts/corridor'));
     },
     async map(token: string, bounds: AlertBounds, filters: AlertFilters, location: { center?: AlertPoint; corridor?: AlertCorridor }, signal?: AbortSignal): Promise<MapAlerts> {
       const radius = location.center ? { radiusMeters: NEARBY_RADIUS_METERS } : {};

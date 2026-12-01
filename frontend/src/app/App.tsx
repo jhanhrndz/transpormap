@@ -17,6 +17,7 @@ import { createOfflineAccessStore, offlineRevocationKey, OFFLINE_ACCESS_WINDOW_M
 import './app.css';
 import './alert-feed.css';
 import { AlertCard } from '../alerts/AlertCard';
+import { useAlertEvents } from '../alerts/alertEvents';
 import { CloseAlertAction } from '../alerts/AlertClosure';
 import { AlertDetailsDialog } from '../alerts/AlertDetailsDialog';
 import { NavigationIcon } from './NavigationIcon';
@@ -291,6 +292,9 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
   const [listState, setListState] = useState<'loading' | 'ready' | 'error' | 'denied'>('loading');
   const [version, setVersion] = useState(0);
   const [mapRevision, setMapRevision] = useState(0);
+  const [liveRevision, setLiveRevision] = useState(0);
+  const seenLiveRevision = useRef(0);
+  const feedMutation = useRef(0);
   const [sending, setSending] = useState(false);
   const [blocked, setBlocked] = useState(false);
   const notify = useFeedback();
@@ -392,11 +396,16 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
   const feedGeneration = useRef(0);
   const baseUrl = apiBaseUrl;
   const accessToken = session.accessToken;
+  const feedToken = useRef(accessToken);
+  useEffect(() => { feedToken.current = accessToken; }, [accessToken]);
   const owner = { issuer: session.issuer, subject: session.subject };
+  useAlertEvents(sessionSource, browserOnline && !offlineMode && Boolean(baseUrl)
+    && (activeSection === 'alerts' || activeSection === 'map' || activeSection === 'overview'),
+  () => setLiveRevision(value => value + 1), onDenied);
   const mapQuery = useMapAlerts({
     enabled: activeSection === 'map' && browserOnline && !offlineMode && !usingCachedFeed,
     baseUrl, token: accessToken, transport, bounds: viewport, filters,
-    center: nearbyCenter, corridor, version: version + mapRevision, onDenied,
+    center: nearbyCenter, corridor, version: version + mapRevision + liveRevision, onDenied,
   });
   const generalQuery = !nearbyCenter && !corridor && !filters.category && !filters.severity && !filters.status;
   const uncertainSubmissionCount = pending?.filter(record => record.status === 'uncertain').length ?? 0;
@@ -486,9 +495,9 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
     Promise.resolve().then(() => {
       if (!baseUrl) throw new Error('La API no está configurada.');
       const api = createAlertsApi(baseUrl, transport);
-      if (nearbyCenter) return api.nearby(accessToken, nearbyCenter, undefined, filters);
-      if (corridor) return api.corridor(accessToken, corridor, undefined, filters);
-      return api.list(accessToken, undefined, filters);
+      if (nearbyCenter) return api.nearby(feedToken.current, nearbyCenter, undefined, filters);
+      if (corridor) return api.corridor(feedToken.current, corridor, undefined, filters);
+      return api.list(feedToken.current, undefined, filters);
     }).then(async page => {
       if (!active) return;
       if (generalQuery) await createOfflineAccessStore().replaceAlerts(owner, page.items).catch(() => {});
@@ -510,7 +519,48 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
       } else { setAlerts([]); setListState('error'); }
     });
     return () => { active = false; };
-  }, [activeSection, accessToken, baseUrl, version, nearbyCenter, corridor, filters, generalQuery, profileAlias, offlineMode, browserOnline]);
+  }, [activeSection, baseUrl, version, nearbyCenter, corridor, filters, generalQuery, profileAlias, offlineMode, browserOnline]);
+
+  const lastLoadedId = alerts.at(-1)?.id;
+  useEffect(() => {
+    if (!baseUrl || !browserOnline || offlineMode || usingCachedFeed || loadingMore || listState !== 'ready'
+      || (activeSection !== 'alerts' && activeSection !== 'overview') || liveRevision === seenLiveRevision.current) return;
+    const generation = feedGeneration.current;
+    const mutation = feedMutation.current;
+    const visibleCount = alerts.length;
+    const controller = new AbortController();
+    async function refresh() {
+      const api = createAlertsApi(baseUrl!, transport);
+      const items = new Map<string, Alert>();
+      let cursor: string | undefined;
+      let nextTotal: number | null = null;
+      do {
+        const token = feedToken.current;
+        const page = nearbyCenter ? await api.nearby(token, nearbyCenter, cursor, filters, controller.signal)
+          : corridor ? await api.corridor(token, corridor, cursor, filters, controller.signal)
+            : await api.list(token, cursor, filters, controller.signal);
+        if (controller.signal.aborted || generation !== feedGeneration.current || mutation !== feedMutation.current) return;
+        for (const item of page.items) items.set(item.id, item);
+        nextTotal = page.total ?? nextTotal;
+        const next = page.nextCursor ?? undefined;
+        cursor = next === cursor ? undefined : next;
+      } while (cursor && (items.size < visibleCount
+        || (lastLoadedId && !items.has(lastLoadedId) && items.size < visibleCount + 25)));
+      seenLiveRevision.current = liveRevision;
+      const refreshed = [...items.values()];
+      setAlerts(refreshed);
+      setNextCursor(cursor ?? null);
+      setTotal(nextTotal);
+      if (generalQuery) void createOfflineAccessStore().replaceAlerts(owner, refreshed).catch(() => {});
+    }
+    void refresh().catch(error => {
+      if (controller.signal.aborted || generation !== feedGeneration.current) return;
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) onDenied();
+    });
+    return () => { controller.abort(); };
+  }, [liveRevision, activeSection, baseUrl, transport, nearbyCenter, corridor, filters,
+    generalQuery, browserOnline, offlineMode, usingCachedFeed, loadingMore, listState, alerts.length,
+    lastLoadedId, onDenied, session.issuer, session.subject]);
 
   async function publish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -737,6 +787,8 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
       if (value === 'remove') await api.removeConfirmation(accessToken, alertId);
       else await api.confirm(accessToken, alertId, value);
       const updated = await api.detail(accessToken, alertId);
+      feedMutation.current++;
+      setLiveRevision(current => current === seenLiveRevision.current ? current : current + 1);
       setAlerts(current => current.map(alert => alert.id === alertId ? updated : alert));
       setMapAlert(current => current?.alert.id === alertId ? { ...current, alert: updated } : current);
       notify('success', value === 'remove' ? 'Confirmación retirada.' : 'Confirmación guardada.');
@@ -752,6 +804,8 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
   }
 
   function applyAlertLifecycle(updated: Alert) {
+    feedMutation.current++;
+    setLiveRevision(current => current === seenLiveRevision.current ? current : current + 1);
     const removedFromFeed = filters.status !== undefined && filters.status !== updated.status;
     if (removedFromFeed && alerts.some(alert => alert.id === updated.id)) {
       feedGeneration.current++;

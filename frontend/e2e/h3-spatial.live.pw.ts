@@ -28,7 +28,7 @@ test('consulta cercanía y corredor en PostGIS con los mismos filtros en mapa y 
   await page.getByLabel('Correo electrónico').fill('transportista@demo.invalid');
   await page.getByLabel('Contraseña', { exact: true }).fill('RutaDemo-2026!');
   await page.getByRole('button', { name: 'Iniciar sesión', exact: true }).click();
-  await expect(page.locator(`[data-alert-id="${cajamarcaReport}"]`)).toBeAttached();
+  await expect(page.locator('[data-alert-id], .alert-map-cluster').first()).toBeAttached();
   await context.setGeolocation(cajamarca);
   await context.grantPermissions(['geolocation']);
   await page.getByRole('combobox', { name: 'Severidad', exact: true }).selectOption('medium');

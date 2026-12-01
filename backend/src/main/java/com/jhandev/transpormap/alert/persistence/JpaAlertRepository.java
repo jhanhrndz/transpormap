@@ -1,6 +1,7 @@
 package com.jhandev.transpormap.alert.persistence;
 
 import com.jhandev.transpormap.alert.AlertTimeRules;
+import com.jhandev.transpormap.alert.AlertPublished;
 import com.jhandev.transpormap.alert.CreateAlertCommand;
 import com.jhandev.transpormap.alert.GeoPoint;
 import com.jhandev.transpormap.alert.AlertSearch;
@@ -25,6 +26,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,9 +60,11 @@ class JpaAlertRepository implements AlertRepository {
     private final AlertRows rows;
     private final AccountRepository accounts;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
     private final int maxAlertsPerHour;
 
-    JpaAlertRepository(EntityManager entityManager, AlertRows rows, AccountRepository accounts, ObjectProvider<Clock> clocks,
+    JpaAlertRepository(EntityManager entityManager, AlertRows rows, AccountRepository accounts,
+            ObjectProvider<Clock> clocks, ApplicationEventPublisher events,
             @Value("${transpormap.alerts.max-per-account-per-hour:5}") int maxAlertsPerHour) {
         if (maxAlertsPerHour < 1 || maxAlertsPerHour > 100) {
             throw new IllegalArgumentException("El límite debe estar entre 1 y 100");
@@ -69,6 +73,7 @@ class JpaAlertRepository implements AlertRepository {
         this.rows = rows;
         this.accounts = accounts;
         this.clock = clocks.getIfAvailable(Clock::systemUTC);
+        this.events = events;
         this.maxAlertsPerHour = maxAlertsPerHour;
     }
 
@@ -97,6 +102,7 @@ class JpaAlertRepository implements AlertRepository {
         var alert = new AlertEntity(author, key, fingerprint, command, receivedAt);
         prepareGeometryWrites();
         entityManager.persist(alert);
+        events.publishEvent(new AlertPublished());
         return new Created(alert.id, true);
     }
 

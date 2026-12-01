@@ -6,8 +6,10 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jhandev.transpormap.alert.AlertPublished;
 import com.jayway.jsonpath.JsonPath;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import java.sql.DriverManager;
@@ -29,6 +31,8 @@ import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockCookie;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.event.ApplicationEvents;
+import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -46,6 +50,7 @@ import org.testcontainers.utility.DockerImageName;
 })
 @AutoConfigureMockMvc
 @Testcontainers
+@RecordApplicationEvents
 class LocalAuthSecurityIT {
     @TempDir
     static Path seededPhotos;
@@ -53,6 +58,7 @@ class LocalAuthSecurityIT {
     private static final String REFRESH = AUTH + "/session/refresh";
     private static final String LOGOUT = AUTH + "/session/logout";
     private static final String MODERATION = "/v1/admin/moderation/reports";
+    private static final String ALERT_EVENTS = "/v1/alerts/events";
     private static final String DRIVER = "transportista@demo.invalid";
     private static final String DEMO_PASSWORD = "RutaDemo-2026!";
 
@@ -73,6 +79,42 @@ class LocalAuthSecurityIT {
 
     @Autowired
     private MockMvc mvc;
+    @Autowired
+    private ApplicationEvents events;
+
+    @Test
+    void announcesNewAlertsOverAnAuthenticatedStream() throws Exception {
+        mvc.perform(get(ALERT_EVENTS).accept(MediaType.TEXT_EVENT_STREAM)).andExpect(status().isUnauthorized());
+        String observer = bearer(register("stream-" + UUID.randomUUID() + "@demo.invalid"));
+        String author = bearer(register("stream-author-" + UUID.randomUUID() + "@demo.invalid"));
+        var stream = mvc.perform(get(ALERT_EVENTS).accept(MediaType.TEXT_EVENT_STREAM)
+                        .header(HttpHeaders.AUTHORIZATION, observer))
+                .andExpect(status().isOk()).andExpect(request().asyncStarted())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store, private"))
+                .andReturn();
+        assertThat(stream.getResponse().getContentAsString()).contains("event:ready\ndata:{}\n\n");
+        UUID key = UUID.randomUUID();
+        String body = alertBody(UUID.randomUUID(), 4.711, -74.072, "Tramo sintético");
+        var created = mvc.perform(publish(author, key, body)).andExpect(status().isCreated()).andReturn();
+        String id = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        awaitNotice(stream);
+        assertThat(stream.getResponse().getContentAsString()).contains("event:alerts-changed\ndata:{}\n\n")
+                .doesNotContain(id);
+        mvc.perform(get("/v1/alerts/" + id).header(HttpHeaders.AUTHORIZATION, observer))
+                .andExpect(status().isOk());
+        mvc.perform(publish(author, key, body)).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id));
+        assertThat(events.stream(AlertPublished.class)).hasSize(1);
+    }
+
+    private static void awaitNotice(MvcResult stream) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            if (stream.getResponse().getContentAsString().contains("event:alerts-changed\n")) return;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("No llegó el aviso de alerta confirmada");
+    }
 
     @Test
     void validatesColombianCoverageAndPersistsTheOptionalPlaceReference() throws Exception {
@@ -265,7 +307,19 @@ class LocalAuthSecurityIT {
         String accountId = JsonPath.read(profile.getResponse().getContentAsString(), "$.id");
         String moderator = bearer(login("moderador@demo.invalid", DEMO_PASSWORD));
 
+        var stream = mvc.perform(get(ALERT_EVENTS).header(HttpHeaders.AUTHORIZATION, access))
+                .andExpect(status().isOk()).andExpect(request().asyncStarted()).andReturn();
+        for (int index = 1; index < 4; index++) {
+            mvc.perform(get(ALERT_EVENTS).header(HttpHeaders.AUTHORIZATION, access))
+                    .andExpect(status().isOk()).andExpect(request().asyncStarted());
+        }
+        mvc.perform(get(ALERT_EVENTS).accept(MediaType.TEXT_EVENT_STREAM).header(HttpHeaders.AUTHORIZATION, access))
+                .andExpect(status().isTooManyRequests()).andExpect(header().string(HttpHeaders.RETRY_AFTER, "15"));
+
         decide(moderator, "ACCOUNT", accountId, "SUSPEND");
+        assertThat(stream.getAsyncResult(5000)).isNull();
+        mvc.perform(get(ALERT_EVENTS).accept(MediaType.TEXT_EVENT_STREAM).header(HttpHeaders.AUTHORIZATION, access))
+                .andExpect(status().isForbidden());
         mvc.perform(loginRequest(email, DEMO_PASSWORD)).andExpect(status().isUnauthorized());
         mvc.perform(protectedPost(REFRESH).cookie(refreshCookie(first))).andExpect(status().isUnauthorized());
         mvc.perform(protectedPost(REFRESH).cookie(refreshCookie(second))).andExpect(status().isUnauthorized());

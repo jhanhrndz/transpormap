@@ -383,36 +383,37 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '410': { description: Instantánea expirada o invalidada; conservar copia anterior aislada y sin mostrar durante resincronización hasta completar el nuevo corte }
-  /alerts/changes:
+  /alerts/events:
     get:
-      operationId: getAlertChanges
+      operationId: streamAlertEvents
       tags: [Alertas]
-      summary: Recuperar cambios posteriores a un cursor
+      summary: Escuchar avisos de publicaciones nuevas
       description: >-
-        Cambios ordenados y paginados, incluidos marcadores de retirada. Un cursor
-        vencido devuelve 410 y obliga a sustituir la copia local con una instantánea
-        completa y consistente antes de reiniciar cambios. El cursor inicial se
-        obtiene en el corte de /sync/alerts/snapshots. Las páginas se aplican en orden;
-        retiradas eliminan la alerta y sus imágenes locales. La ventana de retención
-        de eventos y el límite de página se determinarán con la implementación.
-      parameters:
-        - { name: cursor, in: query, required: true, schema: { type: string } }
+        Conexión SSE con el JWT en Authorization. El evento ready confirma la conexión y
+        alerts-changed indica que se confirmó una publicación nueva. Los dos eventos
+        llevan un objeto vacío. El cliente consulta el mapa o el feed con sus filtros
+        al conectar, reconectar o recibir un aviso. La conexión termina al vencer el JWT
+        o al suspender la cuenta. Los comentarios periódicos mantienen vivo el canal.
       responses:
         '200':
-          description: Página ordenada de cambios y retiradas posteriores al cursor
+          description: Flujo de avisos que permite volver a consultar los resultados autorizados
+          headers:
+            Cache-Control: { schema: { type: string, example: 'no-store, private' } }
           content:
-            application/json:
+            text/event-stream:
               schema:
-                type: object
-                required: [changes, nextCursor, hasMore]
-                properties:
-                  changes:
-                    type: array
-                    items: { $ref: '#/components/schemas/AlertChange' }
-                  nextCursor: { type: string }
-                  hasMore: { type: boolean }
+                type: string
+                example: "event:ready\ndata:{}\n\nevent:alerts-changed\ndata:{}\n\n"
         '401': { $ref: '#/components/responses/Unauthorized' }
-        '410': { description: Cursor vencido; ocultar copia anterior durante resincronización completa sin destruirla hasta terminar }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429':
+          description: El canal alcanzó su límite de conexiones simultáneas
+          headers:
+            Retry-After: { schema: { type: integer, example: 15 } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/Unavailable' }
   /alerts/nearby:
     post:
       operationId: findNearbyAlerts
