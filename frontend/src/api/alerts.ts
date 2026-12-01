@@ -1,0 +1,269 @@
+import type { PreparedAlert } from '../alerts/prepareAlert';
+
+export type Alert = {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  impact?: string;
+  placeReference?: string | null;
+  severity?: string;
+  observedAt: string;
+  status: string;
+  authorAlias: string;
+  photoStatus?: 'none' | 'pending' | 'available' | 'rejected';
+  location?: { latitude: number; longitude: number };
+  stillActiveCount?: number;
+  noLongerActiveCount?: number;
+  isAuthor?: boolean;
+  myConfirmation?: { value: 'still_active' | 'no_longer_active'; updatedAt: string } | null;
+};
+export type AlertPage = { items: Alert[]; nextCursor?: string | null };
+export type AlertFilters = { category?: string; severity?: string };
+export type MyConfirmation = { isAuthor: boolean; confirmation: { value: 'still_active' | 'no_longer_active'; updatedAt: string } | null };
+export type Profile = { id: string; alias: string; role: 'user' | 'admin' };
+export type ModerationTargetType = 'ALERT' | 'ACCOUNT';
+export type ModerationAction = 'HIDE' | 'RESTORE' | 'SUSPEND' | 'REACTIVATE';
+export type ModerationReport = { id: string; reporterId: string; target: { type: ModerationTargetType; id: string; ownerId: string }; reason: string; createdAt: string };
+export type ModerationDecision = { id: string; reportId: string | null; moderatorId: string; targetType: ModerationTargetType; targetId: string; action: ModerationAction; reason: string; createdAt: string };
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function validModerationReport(value: unknown): value is ModerationReport {
+  if (!value || typeof value !== 'object') return false;
+  const report = value as Record<string, unknown>;
+  if (typeof report.id !== 'string' || !UUID_PATTERN.test(report.id) || typeof report.reporterId !== 'string' || !UUID_PATTERN.test(report.reporterId) ||
+      typeof report.reason !== 'string' || !report.reason.trim() || report.reason.length > 500 || !validTimestamp(report.createdAt) ||
+      !report.target || typeof report.target !== 'object') return false;
+  const target = report.target as Record<string, unknown>;
+  return (target.type === 'ALERT' || target.type === 'ACCOUNT') && typeof target.id === 'string' && UUID_PATTERN.test(target.id) &&
+    typeof target.ownerId === 'string' && UUID_PATTERN.test(target.ownerId);
+}
+
+function validModerationDecision(value: unknown): value is ModerationDecision {
+  if (!value || typeof value !== 'object') return false;
+  const decision = value as Record<string, unknown>;
+  return typeof decision.id === 'string' && UUID_PATTERN.test(decision.id) &&
+    (decision.reportId === null || (typeof decision.reportId === 'string' && UUID_PATTERN.test(decision.reportId))) &&
+    typeof decision.moderatorId === 'string' && UUID_PATTERN.test(decision.moderatorId) &&
+    (decision.targetType === 'ALERT' || decision.targetType === 'ACCOUNT') &&
+    typeof decision.targetId === 'string' && UUID_PATTERN.test(decision.targetId) &&
+    ['HIDE', 'RESTORE', 'SUSPEND', 'REACTIVATE'].includes(String(decision.action)) &&
+    typeof decision.reason === 'string' && !!decision.reason.trim() && decision.reason.length <= 500 && validTimestamp(decision.createdAt);
+}
+
+function validProfile(value: unknown): value is Profile {
+  if (!value || typeof value !== 'object') return false;
+  const profile = value as Record<string, unknown>;
+  return typeof profile.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(profile.id) &&
+    typeof profile.alias === 'string' && profile.alias.trim().length >= 2 && [...profile.alias].length <= 80 &&
+    (profile.role === 'user' || profile.role === 'admin');
+}
+
+export class ApiError extends Error {
+  constructor(readonly status: number, readonly retryAfterSeconds: number | null = null, readonly code?: string) {
+    super(status === 401 || status === 403 ? 'La sesión no permite acceder a las alertas.' : 'No se pudo completar la solicitud.');
+  }
+}
+
+const REQUEST_TIMEOUT_MS = 15_000;
+
+function validTimestamp(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const m = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:[Zz]|[+-](\d{2}):(\d{2}))$/.exec(value);
+  if (!m) return false;
+  const [, y, mo, d, h, min, s, oh, om] = m;
+  const year = Number(y), month = Number(mo), day = Number(d);
+  const days = [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1] && Number(h) <= 23 && Number(min) <= 59 && Number(s) <= 59 &&
+    (oh === undefined || (Number(oh) <= 23 && Number(om) <= 59));
+}
+
+function validLocation(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const point = value as Record<string, unknown>;
+  return typeof point.latitude === 'number' && Number.isFinite(point.latitude) && point.latitude >= -90 && point.latitude <= 90 &&
+    typeof point.longitude === 'number' && Number.isFinite(point.longitude) && point.longitude >= -180 && point.longitude <= 180;
+}
+
+function isValidCreatedAlert(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const a = value as Record<string, unknown>;
+  const oneOf = (key: string, values: string[]) => typeof a[key] === 'string' && values.includes(a[key] as string);
+  const nonempty = (key: string) => typeof a[key] === 'string' && (a[key] as string).trim().length > 0;
+  const count = (key: string) => Number.isSafeInteger(a[key]) && (a[key] as number) >= 0;
+  const p = a.location as Record<string, unknown> | null;
+  return typeof a.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(a.id) &&
+    nonempty('title') && nonempty('description') && nonempty('authorAlias') &&
+    oneOf('category', ['poor_road', 'full_closure', 'partial_closure', 'accident', 'landslide_flood', 'roadworks', 'freight_restriction']) &&
+    oneOf('impact', ['open', 'partial', 'closed', 'unknown']) && oneOf('severity', ['low', 'medium', 'high', 'unknown']) &&
+    oneOf('status', ['active', 'expired', 'closed']) && oneOf('photoStatus', ['none', 'pending', 'available', 'rejected']) &&
+    validTimestamp(a.observedAt) && validTimestamp(a.receivedAt) && validTimestamp(a.expiresAt) &&
+    !!p && typeof p === 'object' && typeof p.latitude === 'number' && Number.isFinite(p.latitude) && p.latitude >= -90 && p.latitude <= 90 &&
+    typeof p.longitude === 'number' && Number.isFinite(p.longitude) && p.longitude >= -180 && p.longitude <= 180 &&
+    count('stillActiveCount') && count('noLongerActiveCount');
+}
+
+export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch) {
+  const base = new URL(baseUrl);
+  const localHttp = base.protocol === 'http:' && (base.hostname === 'localhost' || base.hostname === '127.0.0.1' || base.hostname === '[::1]');
+  if ((base.protocol !== 'https:' && !localHttp) || base.username || base.password) throw new Error('La dirección de la API no es segura.');
+  const endpoint = new URL('/v1/alerts', base).href;
+  async function request(token: string, init: RequestInit = {}, cursor?: string, path = '/v1/alerts', filters: AlertFilters = {}): Promise<unknown> {
+    if (!token) throw new ApiError(401);
+    const url = new URL(path, endpoint);
+    if (cursor) url.searchParams.set('cursor', cursor);
+    if (filters.category) url.searchParams.set('category', filters.category);
+    if (filters.severity) url.searchParams.set('severity', filters.severity);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    let response: Response;
+    try {
+      response = await transport(url.href, {
+        ...init,
+        signal: controller.signal,
+        cache: 'no-store',
+        redirect: 'error',
+        credentials: 'omit',
+        headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, ...init.headers },
+      });
+    } catch (error) { clearTimeout(timeout); throw error; }
+    try {
+    if (!response.ok) {
+      const retryAfterHeader = response.headers.get('Retry-After');
+      const retryAfter = retryAfterHeader && /^\d{1,7}$/.test(retryAfterHeader) ? Number(retryAfterHeader) : null;
+      let code: string | undefined;
+      if (response.status === 400 && path === '/v1/alerts' && init.method === 'POST'
+          && response.headers.get('Content-Type')?.includes('application/problem+json')) {
+        const problem = await response.json().catch(() => null);
+        if (problem?.code === 'location_outside_colombia') code = problem.code;
+      }
+      throw new ApiError(response.status, retryAfter, code);
+    }
+    if (init.method === 'POST' && path.endsWith('/photo')) {
+      if (response.status !== 204) throw new Error('La carga de la foto aún no está confirmada.');
+      return null;
+    }
+    if (init.method === 'PATCH' && path === '/v1/me' && response.status !== 200) throw new Error('La actualización del alias no está confirmada.');
+    if (path.endsWith('/confirmation') && ((init.method === 'PUT' && response.status !== 200) || (init.method === 'DELETE' && response.status !== 204))) throw new Error('El resultado de la confirmación es incierto.');
+    if (path.endsWith('/confirmation/me') && response.status !== 200) throw new Error('No se pudo consultar la confirmación.');
+    if (init.method === 'POST' && path === '/v1/alerts' && response.status !== 200 && response.status !== 201) throw new Error('La publicación aún no está confirmada.');
+    if (init.method === 'POST' && path === '/v1/moderation/reports' && response.status !== 200 && response.status !== 201) throw new Error('El reporte aún no está confirmado.');
+    if (init.method === 'POST' && path === '/v1/admin/moderation/decisions' && response.status !== 204) throw new Error('La acción de moderación aún no está confirmada.');
+    if (init.method === 'GET' && path.startsWith('/v1/admin/moderation/reports') && response.status !== 200) throw new Error('No se confirmó la cola de moderación.');
+    if (init.method === 'GET' && path.startsWith('/v1/admin/moderation/decisions') && response.status !== 200) throw new Error('No se confirmó el historial de moderación.');
+    if (response.status === 204) return null;
+    return await response.json();
+    } finally { clearTimeout(timeout); }
+  }
+  function pageOf(result: unknown): AlertPage {
+    if (!result || typeof result !== 'object' || !('items' in result) || !Array.isArray(result.items)) throw new Error('La respuesta de alertas no es válida.');
+    if (!result.items.every(item => item && typeof item === 'object' &&
+      ['id', 'title', 'description', 'category', 'observedAt', 'status', 'authorAlias'].every(key => typeof item[key] === 'string') && validLocation(item.location))) throw new Error('La respuesta contiene alertas incompletas.');
+    if ('nextCursor' in result && result.nextCursor !== null && typeof result.nextCursor !== 'string') throw new Error('El cursor no es válido.');
+    return result as AlertPage;
+  }
+  return {
+    async profile(token: string): Promise<Profile> {
+      const profile = await request(token, { method: 'GET' }, undefined, '/v1/me');
+      if (!validProfile(profile)) throw new Error('El perfil no es válido.');
+      return profile;
+    },
+    async updateAlias(token: string, alias: string): Promise<Profile> {
+      const normalized = alias.trim();
+      if ([...normalized].length < 2 || [...normalized].length > 80 || /[\u0000-\u001f\u007f]/u.test(normalized)) throw new Error('El alias debe tener entre 2 y 80 caracteres.');
+      const profile = await request(token, { method: 'PATCH', body: JSON.stringify({ alias: normalized }), headers: { 'Content-Type': 'application/json' } }, undefined, '/v1/me');
+      if (!validProfile(profile)) throw new Error('El perfil recibido no es válido.');
+      return profile;
+    },
+    async list(token: string, cursor?: string, filters: AlertFilters = {}): Promise<AlertPage> {
+      return pageOf(await request(token, {}, cursor, '/v1/alerts', filters));
+    },
+    async detail(token: string, alertId: string): Promise<Alert> {
+      const result = await request(token, {}, undefined, `/v1/alerts/${encodeURIComponent(alertId)}`);
+      if (!isValidCreatedAlert(result) || (result as Alert).id !== alertId) throw new Error('La alerta recibida no es válida.');
+      return result as Alert;
+    },
+    async nearby(token: string, center: { latitude: number; longitude: number }, cursor?: string, filters: AlertFilters = {}): Promise<AlertPage> {
+      if (!validLocation(center)) throw new Error('Las coordenadas no son válidas.');
+      const body = { center, radiusMeters: 20000, limit: 25, status: 'active', ...(cursor ? { cursor } : {}), ...filters };
+      return pageOf(await request(token, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }, undefined, '/v1/alerts/nearby'));
+    },
+    async confirm(token: string, alertId: string, value: 'still_active' | 'no_longer_active'): Promise<void> {
+      const result = await request(token, { method: 'PUT', body: JSON.stringify({ value }), headers: { 'Content-Type': 'application/json' } }, undefined, `/v1/alerts/${encodeURIComponent(alertId)}/confirmation`);
+      if (!result || typeof result !== 'object' || !('value' in result) || result.value !== value || !('updatedAt' in result) || !validTimestamp(result.updatedAt)) throw new Error('No se pudo confirmar el resultado.');
+    },
+    async myConfirmation(token: string, alertId: string): Promise<MyConfirmation> {
+      const result = await request(token, {}, undefined, `/v1/alerts/${encodeURIComponent(alertId)}/confirmation/me`);
+      if (!result || typeof result !== 'object' || !('isAuthor' in result) || typeof result.isAuthor !== 'boolean' || !('confirmation' in result)) throw new Error('Confirmación no válida.');
+      const confirmation = result.confirmation;
+      if (confirmation !== null && (!confirmation || typeof confirmation !== 'object' || !('value' in confirmation) || !['still_active', 'no_longer_active'].includes(String(confirmation.value)) || !('updatedAt' in confirmation) || !validTimestamp(confirmation.updatedAt))) throw new Error('Confirmación no válida.');
+      return result as MyConfirmation;
+    },
+    async removeConfirmation(token: string, alertId: string): Promise<void> {
+      await request(token, { method: 'DELETE' }, undefined, `/v1/alerts/${encodeURIComponent(alertId)}/confirmation`);
+    },
+    async reportAbuse(token: string, targetType: ModerationTargetType, targetId: string, reason: string): Promise<{ id: string; created: boolean }> {
+      const normalized = reason.trim();
+      if ((targetType !== 'ALERT' && targetType !== 'ACCOUNT') || !UUID_PATTERN.test(targetId) || !normalized || [...normalized].length > 500) {
+        throw new Error('El reporte no cumple las reglas de validación.');
+      }
+      const result = await request(token, { method: 'POST', body: JSON.stringify({ targetType, targetId, reason: normalized }),
+        headers: { 'Content-Type': 'application/json' } }, undefined, '/v1/moderation/reports');
+      if (!result || typeof result !== 'object' || !('id' in result) || typeof result.id !== 'string' || !UUID_PATTERN.test(result.id) ||
+          !('created' in result) || typeof result.created !== 'boolean') throw new Error('El recibo de moderación no es válido.');
+      return result as { id: string; created: boolean };
+    },
+    async moderationReports(token: string): Promise<ModerationReport[]> {
+      const result = await request(token, {}, undefined, '/v1/admin/moderation/reports?limit=50');
+      if (!Array.isArray(result) || !result.every(validModerationReport)) throw new Error('La cola de moderación no es válida.');
+      return result;
+    },
+    async moderationDecisions(token: string): Promise<ModerationDecision[]> {
+      const result = await request(token, {}, undefined, '/v1/admin/moderation/decisions?limit=50');
+      if (!Array.isArray(result) || !result.every(validModerationDecision)) throw new Error('El historial de moderación no es válido.');
+      return result;
+    },
+    async decideModeration(token: string, input: { targetType: ModerationTargetType; targetId: string; reportId?: string; action: ModerationAction; reason: string }): Promise<void> {
+      const reason = input.reason.trim();
+      if ((input.targetType !== 'ALERT' && input.targetType !== 'ACCOUNT') || !UUID_PATTERN.test(input.targetId) ||
+          (input.reportId !== undefined && !UUID_PATTERN.test(input.reportId)) ||
+          !['HIDE', 'RESTORE', 'SUSPEND', 'REACTIVATE'].includes(input.action) || !reason || [...reason].length > 500) {
+        throw new Error('La decisión no cumple las reglas de validación.');
+      }
+      await request(token, { method: 'POST', body: JSON.stringify({ ...input, reason }), headers: { 'Content-Type': 'application/json' } },
+        undefined, '/v1/admin/moderation/decisions');
+    },
+    async create(token: string, prepared: PreparedAlert): Promise<unknown> {
+      const result = await request(token, { method: 'POST', body: prepared.body, headers: {
+        'Content-Type': 'application/json', 'Idempotency-Key': prepared.idempotencyKey,
+      } });
+      if (!isValidCreatedAlert(result)) {
+        throw new Error('La respuesta de publicación no es válida.');
+      }
+      return result;
+    },
+    async uploadPhoto(token: string, alertId: string, photo: Blob): Promise<void> {
+      if (photo.type !== 'image/jpeg' || photo.size < 1 || photo.size > 5 * 1024 * 1024) throw new Error('La foto debe ser JPEG y no superar 5 MiB.');
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(alertId)) throw new Error('La alerta no es válida.');
+      await request(token, { method: 'POST', body: photo, headers: { 'Content-Type': 'image/jpeg' } }, undefined, `/v1/alerts/${encodeURIComponent(alertId)}/photo`);
+    },
+    async getPhoto(token: string, alertId: string, signal?: AbortSignal): Promise<Blob> {
+      if (!token) throw new ApiError(401);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(alertId)) throw new Error('La alerta no es válida.');
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      try {
+        const response = await transport(new URL(`/v1/alerts/${encodeURIComponent(alertId)}/photo`, endpoint).href, {
+          method: 'GET', signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal, cache: 'no-store', redirect: 'error', credentials: 'omit',
+          headers: { Accept: 'image/jpeg', Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) throw new ApiError(response.status);
+        if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'image/jpeg') throw new Error('La evidencia recibida no es un JPEG válido.');
+        const photo = await response.blob();
+        if (photo.size < 1 || photo.size > 5 * 1024 * 1024) throw new Error('La evidencia excede el tamaño permitido.');
+        return photo;
+      } finally { clearTimeout(timeout); }
+    },
+  };
+}

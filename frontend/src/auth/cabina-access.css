@@ -1,0 +1,117 @@
+.cabina-access {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--cabina-ground);
+  color: var(--cabina-ink);
+  font: 1rem/1.45 var(--cabina-sans);
+}
+
+.cabina-access-container {
+  max-width: 96rem;
+  margin-inline: auto;
+  padding-inline: max(4vw, var(--cabina-space-3));
+}
+
+.cabina-access-bar {
+  border-block-end: 1px solid var(--cabina-line);
+  background: var(--cabina-surface);
+}
+
+.cabina-access-bar-content {
+  min-height: 4.25rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--cabina-space-2) var(--cabina-space-3);
+  padding-block: var(--cabina-space-2);
+}
+
+.cabina-brand {
+  min-height: var(--cabina-target);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cabina-space-2);
+  color: var(--cabina-ink);
+  text-decoration: none;
+  font-size: clamp(1.2rem, 3vw, 1.5rem);
+  font-weight: 800;
+  letter-spacing: -.045em;
+}
+
+.cabina-brand svg {
+  width: 2rem;
+  height: 2.45rem;
+  color: var(--cabina-primary);
+}
+
+.cabina-skip {
+  position: absolute;
+  z-index: 2;
+  inset: var(--cabina-space-2) auto auto var(--cabina-space-2);
+  transform: translateY(-150%);
+  background: var(--cabina-ground);
+  color: var(--cabina-ink);
+  padding: var(--cabina-space-2) var(--cabina-space-3);
+}
+
+.cabina-skip:focus { transform: none; }
+.cabina-access-main {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  width: 100%;
+  padding-block: clamp(var(--cabina-space-4), 5vw, 3rem);
+}
+
+.cabina-access-form,
+.cabina-access-notice { width: min(100%, 30rem); }
+
+.cabina-access-notice {
+  display: grid;
+  gap: var(--cabina-space-2);
+  margin-block-end: var(--cabina-space-3);
+}
+
+.cabina-access-form h1 {
+  margin: 0 0 var(--cabina-space-2);
+  font-size: clamp(1.55rem, 4.3vw, 2rem);
+  line-height: 1.18;
+  letter-spacing: -.035em;
+}
+
+.cabina-credentials-intro {
+  color: var(--cabina-muted);
+  margin-block: 0 var(--cabina-space-3);
+}
+
+.cabina-credentials,
+.cabina-credentials fieldset {
+  display: grid;
+  gap: var(--cabina-space-3);
+  min-inline-size: 0;
+}
+
+.cabina-credentials fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.cabina-credentials-actions {
+  display: grid;
+  gap: var(--cabina-space-2);
+}
+
+.cabina-access-footer {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--cabina-space-2) var(--cabina-space-3);
+  width: 100%;
+  padding-block: var(--cabina-space-3);
+  color: var(--cabina-muted);
+  font: .8125rem/1.5 var(--cabina-mono);
+}

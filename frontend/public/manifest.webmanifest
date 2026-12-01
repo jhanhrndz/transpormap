@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "TransporMap",
+  "short_name": "TransporMap",
+  "description": "Alertas comunitarias sobre las vías para transportistas en Colombia.",
+  "lang": "es-CO",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f7f6",
+  "theme_color": "#125e66",
+  "icons": [
+    {
+      "src": "/icons/transpormap-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/transpormap-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/transpormap-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

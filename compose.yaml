@@ -1,0 +1,59 @@
+services:
+  db:
+    image: postgis/postgis@sha256:b2379049e1d7623127ec61ba802a44706109bf91c23ec76b8f323888fd037ed9
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-transpormap}
+      POSTGRES_USER: ${POSTGRES_USER:-transpormap}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  backend:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TRANSPORMAP_DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-transpormap}?sslmode=disable
+      TRANSPORMAP_DB_USER: ${POSTGRES_USER:-transpormap}
+      TRANSPORMAP_DB_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+      TRANSPORMAP_DB_COMPOSE_NETWORK: "true"
+      TRANSPORMAP_SEED_ENABLED: "true"
+      TRANSPORMAP_API_ENABLED: "true"
+      TRANSPORMAP_API_ALLOWED_ORIGINS: "${TRANSPORMAP_PUBLIC_ORIGIN:-http://localhost:5173}"
+      TRANSPORMAP_AUTH_LOCAL_ENABLED: "true"
+      TRANSPORMAP_AUTH_ACTIVE_KID: "${TRANSPORMAP_AUTH_ACTIVE_KID:-local-1}"
+      TRANSPORMAP_AUTH_SIGNING_JWK: "${TRANSPORMAP_AUTH_SIGNING_JWK:?Genera la clave local de firma según el README}"
+      TRANSPORMAP_AUTH_VERIFICATION_JWKS: "${TRANSPORMAP_AUTH_VERIFICATION_JWKS:-}"
+      TRANSPORMAP_AUTH_COOKIE_SECURE: "${TRANSPORMAP_AUTH_COOKIE_SECURE:-true}"
+    volumes:
+      - alert_photos:/app/var/photos
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/v1/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WEB_PORT:-5173}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_data:
+  alert_photos:

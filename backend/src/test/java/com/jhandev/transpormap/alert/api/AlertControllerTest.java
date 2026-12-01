@@ -1,0 +1,99 @@
+package com.jhandev.transpormap.alert.api;
+
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.test.web.servlet.MockMvc;
+
+@WebMvcTest(controllers=AlertController.class, properties="transpormap.api.enabled=true")
+@Import(AlertControllerTest.TestSecurity.class)
+class AlertControllerTest {
+    @Autowired MockMvc mvc;
+    @MockitoBean AlertApplicationService service;
+    @MockitoBean JwtDecoder decoder;
+
+    @TestConfiguration
+    static class TestSecurity {
+        @Bean SecurityFilterChain testSecurity(HttpSecurity http) throws Exception {
+            return http.authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+                    .cors(cors -> cors.configurationSource(new AlertApiConfiguration().corsConfigurationSource("https://demo.example.test,http://localhost:5173")))
+                    .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> {})).build();
+        }
+    }
+    @Test void anonymousCannotRead() throws Exception {
+        mvc.perform(get("/v1/alerts")).andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+    }
+    @Test void unknownOrSuspendedAccountIsForbidden() throws Exception {
+        when(service.list(any(),eq(20),isNull())).thenThrow(new AlertApplicationService.Forbidden());
+        mvc.perform(get("/v1/alerts").with(jwt())).andExpect(status().isForbidden());
+    }
+    @Test void unsupportedFiltersAreRejected() throws Exception {
+        mvc.perform(get("/v1/alerts?status=active").with(jwt())).andExpect(status().isBadRequest());
+        verifyNoInteractions(service);
+    }
+    @Test void acceptsPreflightOnlyForConfiguredOrigin() throws Exception {
+        mvc.perform(options("/v1/alerts").header("Origin","https://demo.example.test")
+                .header("Access-Control-Request-Method","POST")
+                .header("Access-Control-Request-Headers","authorization,content-type,idempotency-key"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin","https://demo.example.test"));
+        mvc.perform(options("/v1/alerts").header("Origin","https://evil.example.test")
+                .header("Access-Control-Request-Method","POST"))
+                .andExpect(status().isForbidden());
+    }
+    @Test void acceptsConfirmationPreflightForConfiguredOrigin() throws Exception {
+        for (String method : new String[]{"PUT", "DELETE"}) {
+            mvc.perform(options("/v1/alerts/00000000-0000-0000-0000-000000000001/confirmation")
+                    .header("Origin", "https://demo.example.test")
+                    .header("Access-Control-Request-Method", method)
+                    .header("Access-Control-Request-Headers", "authorization,content-type"))
+                    .andExpect(status().isOk());
+        }
+    }
+    @Test void acceptsAliasPatchPreflightForConfiguredOrigin() throws Exception {
+        mvc.perform(options("/v1/me").header("Origin", "https://demo.example.test")
+                .header("Access-Control-Request-Method", "PATCH")
+                .header("Access-Control-Request-Headers", "authorization,content-type"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Access-Control-Allow-Origin", "https://demo.example.test"));
+        mvc.perform(options("/v1/me").header("Origin", "https://evil.example.test")
+                .header("Access-Control-Request-Method", "PATCH"))
+                .andExpect(status().isForbidden());
+    }
+    @Test void rejectsInsecureOrWildcardOrigins() {
+        var config=new AlertApiConfiguration();
+        for (String origin : new String[] {"*", "http://example.test", "https://example.test/path", "null", ""}) {
+            assertThrows(IllegalArgumentException.class, () -> config.corsConfigurationSource(origin));
+        }
+    }
+
+    @Test void publicationRateLimitIsExplicitAndProvidesRetryAfter() throws Exception {
+        when(service.create(any(), anyString(), any())).thenThrow(new com.jhandev.transpormap.alert.persistence.AlertRepository.RateLimited(73));
+        mvc.perform(post("/v1/alerts").with(jwt()).header("Idempotency-Key", "synthetic-publish-key-0001")
+                        .contentType("application/json").content("""
+                                {"clientReportId":"4c5208fa-1cbd-4fa7-aec9-2c306c408f78","title":"Cierre de prueba",
+                                 "description":"Cierre total por obras.","category":"full_closure","impact":"closed",
+                                 "severity":"high","location":{"latitude":10.99,"longitude":-74.8},
+                                 "observedAt":"2026-01-02T09:30:00-05:00","photoIntent":"none"}
+                                """))
+                .andExpect(status().isTooManyRequests()).andExpect(header().string("Retry-After", "73"));
+    }
+}

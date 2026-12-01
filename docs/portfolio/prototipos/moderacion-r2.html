@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="es" class="cabina-tokens">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Moderación · Cabina de ruta · TransporMap</title>
+<link rel="stylesheet" href="../../../frontend/src/design/cabina.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--cabina-ground);color:var(--cabina-ink);font:16px/1.45 var(--cabina-sans)}button,select,input,textarea{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.65}input,textarea,select,button{border:1px solid var(--cabina-control-line);background:var(--cabina-surface);padding:.58rem .85rem;border-radius:4px;min-height:44px}textarea{width:100%;resize:vertical}h1,h2,h3,p{margin:0}h1{font-size:clamp(2rem,4vw,3.2rem);letter-spacing:-.05em;line-height:1.05}h2{font-size:1.4rem;line-height:1.2}h3{font-size:1.1rem}.wrap{max-width:1320px;margin:auto;padding-inline:clamp(16px,4vw,52px)}header{background:var(--cabina-surface);border-bottom:1px solid var(--cabina-line)}header .wrap,.row,.actions{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap}header .wrap{min-height:66px}.brand{display:flex;gap:.5rem;align-items:center;font-weight:750;font-size:1.28rem}.brand img{width:30px}.role{margin-left:auto;color:var(--cabina-muted)}.intro{padding:2rem 0 1.5rem}.intro p{color:var(--cabina-muted);margin-top:.5rem}nav{display:flex;gap:.25rem 1rem;flex-wrap:wrap;border-bottom:1px solid var(--cabina-line);margin-bottom:1.25rem}nav button{background:transparent;border:0;border-radius:0;border-bottom:3px solid transparent;padding-inline:0}nav [aria-current]{border-color:var(--cabina-brand-text);color:var(--cabina-brand-text)}.tools{display:flex;align-items:end;gap:1rem;flex-wrap:wrap;margin-bottom:1rem}.tools label,.field{display:grid;gap:.3rem}.tools label:first-child{flex:1;max-width:30rem}.tools input{min-width:0;width:100%}.desk{display:grid;grid-template-columns:minmax(245px,.85fr) minmax(0,1.8fr);gap:1rem;align-items:start}.panel{border:1px solid var(--cabina-line);border-radius:4px;background:var(--cabina-surface);min-width:0}.list-head,.detail{padding:clamp(1rem,2vw,1.65rem)}.list-head{border-bottom:1px solid var(--cabina-line)}.small,.meta,small{color:var(--cabina-muted);font-size:.9rem}.case{width:100%;border:0;border-bottom:1px solid var(--cabina-line);border-left:4px solid transparent;border-radius:0;text-align:left;display:grid;gap:.28rem;padding:.9rem 1rem}.case:last-child{border-bottom:0}.case[aria-pressed=true]{background:var(--cabina-ground);border-left-color:var(--cabina-brand-text)}.case strong{font-size:1.06rem}.case .stamp{font: .82rem var(--cabina-mono);color:var(--cabina-muted)}.detail>*,dialog form>*{margin-bottom:.85rem}.detail>:last-child{margin-bottom:0}.marker{display:inline-flex;align-items:center;gap:.35rem;color:var(--cabina-accent);font-weight:650;font-size:.88rem}.marker:before{content:"";width:.5rem;height:.5rem;border:2px solid currentColor;border-radius:50%}.report{border-left:3px solid var(--cabina-accent);padding:.8rem 1rem;background:var(--cabina-ground)}.report img{display:block;width:100%;max-height:17rem;object-fit:cover;margin-top:.65rem}.report h3{margin:.3rem 0}.report .meta{margin-top:.55rem}.data{display:grid;grid-template-columns:minmax(105px,.42fr) 1fr;gap:.35rem .6rem;margin-block:.85rem}.data dt{color:var(--cabina-muted)}.data dd{margin:0;overflow-wrap:anywhere}details{font-size:.9rem;color:var(--cabina-muted)}summary{cursor:pointer;min-height:44px;display:list-item;padding-top:.65rem}.identifier{font-family:var(--cabina-mono);overflow-wrap:anywhere}.identifier button{margin:.25rem .5rem}.decision{border-top:1px solid var(--cabina-line);padding-top:1rem;display:grid;gap:.65rem}.actions{align-items:stretch}.actions button:first-child,.primary{border-color:var(--cabina-control-line);background:var(--cabina-primary);color:var(--cabina-primary-ink)}.entry{border-bottom:1px solid var(--cabina-line);padding:1rem clamp(1rem,2vw,1.65rem)}.entry:last-child{border:0}.entry .row{justify-content:space-between}.entry p{margin:.3rem 0}.empty{padding:1rem}.toast{position:fixed;bottom:16px;right:16px;max-width:min(440px,calc(100vw - 32px));background:var(--cabina-surface);padding:.8rem 1rem;border:1px solid var(--cabina-success);border-left-width:4px;border-radius:4px;z-index:5}.toast:empty{display:none}.preview{margin:1.5rem 0 2rem;color:var(--cabina-muted);display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}.feedback{padding:1.2rem}.feedback button{margin:.5rem}.feedback p{margin:.4rem 0}.skeleton{height:.75rem;background:var(--cabina-line);width:min(320px,75%);margin:.8rem 0}dialog{color:inherit;background:var(--cabina-surface);border:1px solid var(--cabina-control-line);border-radius:4px;padding:1.5rem;width:min(480px,92vw)}dialog::backdrop{background:#081514bb}[hidden]{display:none!important}
+@media(max-width:720px){.desk{grid-template-columns:1fr}.role{font-size:.8rem}.intro{padding-top:1.45rem}.case{padding:.65rem .85rem}.data{grid-template-columns:1fr;gap:.15rem}.data dd{margin-bottom:.35rem}.tools label:first-child{flex-basis:100%;max-width:none}.tools{gap:.5rem}.actions button{flex-grow:1}nav{gap:.2rem .8rem}header .wrap{gap:.4rem}.brand{font-size:1.1rem}.detail{scroll-margin-top:8px}}
+.visibility{display:inline-block;padding:.15rem .5rem;border:1px solid var(--cabina-control-line);border-radius:4px;font-size:.8rem;color:var(--cabina-muted)}
+</style></head><body>
+<header><div class="wrap"><div class="brand"><img src="../../../frontend/public/icons/transpormap-icon.svg" alt="">TransporMap</div><span class="role">Perfil moderador</span><button id="theme">Modo claro</button></div></header>
+<main class="wrap"><div class="intro"><h1>Moderación</h1><p>Denuncias y decisiones de la comunidad transportista.</p></div>
+<nav aria-label="Secciones de moderación"><button data-tab="queue">Cola de reportes</button><button data-tab="hidden">Alertas ocultas</button><button data-tab="suspended">Cuentas suspendidas</button><button data-tab="history">Historial</button></nav>
+<div class="tools"><label>Buscar<input id="search" type="search" placeholder="Texto, alias o correo"></label><label id="stateLabel">Estado del reporte<select id="state"><option value="open">Abiertos</option><option value="resolved">Resueltos</option></select></label></div>
+<div id="workspace"></div><div class="preview"><label for="preview">Probar estado</label><select id="preview"><option value="normal">Vista habitual</option><option value="loading">Cargando</option><option value="empty">Sin resultados</option><option value="error">Error de conexión</option><option value="conflict">Conflicto al decidir</option></select><span>Maqueta local · datos sintéticos</span></div>
+<details><summary>Alcance de la maqueta y pruebas de aceptación</summary>
+<p>Las decisiones duran hasta recargar la página. La opción de conflicto simula la intervención de una segunda sesión.</p>
+<ul>
+  <li>Suspender un autor revoca todas sus sesiones de renovación. El inicio de sesión y la renovación quedan bloqueados hasta reactivar la cuenta. La API rechaza suspender la cuenta propia o la de otro administrador.</li>
+  <li>Una alerta oculta desaparece del feed y del mapa de transportistas. ADMIN puede identificarla con el distintivo «Oculta».</li>
+  <li>Al guardar, el formulario se limpia, aparece el aviso y se abre el siguiente reporte pendiente del filtro. Si se produce un error, se conserva el motivo.</li>
+  <li>Dos moderadores actuando sobre el mismo reporte producen una sola resolución auditable. El otro recibe 409. Una segunda reversión de la misma decisión también recibe 409.</li>
+  <li>Los listados usan un cursor con fecha e ID. Una prueba con fechas iguales verifica que cada fila aparece una sola vez al pasar de página.</li>
+</ul></details></main>
+<div role="status" id="toast" class="toast"></div>
+<dialog id="modal" aria-labelledby="modalTitle"><form id="reverseForm"><h2 id="modalTitle"></h2><p id="modalTarget"></p><label class="field">Motivo obligatorio<textarea id="modalReason" maxlength="500" required rows="3" aria-describedby="modalHelp"></textarea></label><small id="modalHelp">Escribe un motivo para habilitar la acción.</small><div class="actions"><button id="confirm" class="primary" disabled>Registrar decisión</button><button type="button" id="cancel">Cancelar</button></div></form></dialog>
+<script>
+const byId=id=>document.getElementById(id);
+const safe=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const normalize=value=>value.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const alerts=[
+ {id:'b560b372-fcab-4454-8668-c6bc1583b402',title:'Cierre parcial en Alto de Letras',category:'Cierre parcial',sector:'RN 50 · km 78 · Tolima',author:'RutaNorte',email:'rutanorte@example.test',text:'Paso a un carril después del mirador. El tránsito hacia Manizales avanza por turnos.',observed:'07:42',photo:'demo-obras.jpg',signals:3,hidden:false},
+ {id:'ad33cd83-afbb-42a6-a3a9-d8f2b673ee11',title:'Obras en la variante de Honda',category:'Obras',sector:'RN 50 · Honda',author:'CargaCentro',email:'cargacentro@example.test',text:'Intervención en el acceso norte de la variante.',observed:'08:16',signals:1,hidden:false},
+ {id:'c36b6390-b4e3-44ca-accf-c2f16006cb20',title:'Cierre total en Puerto Salgar',category:'Cierre total',sector:'RN 45 · Puerto Salgar',author:'Andina45',email:'andina45@example.test',text:'El reporte anunció cierre de los dos sentidos de la vía.',observed:'06:14',signals:0,hidden:true},
+ {id:'ed5904ad-8865-4be7-95ae-1e4d1bb64729',title:'Desvío en Mariquita',category:'Obras',sector:'RN 43 · Mariquita',author:'Moderador demo',email:'moderador@example.test',text:'Paso desviado por la vía lateral durante la reparación.',observed:'08:35',signals:1,hidden:false},
+ {id:'5f2eb1f9-01b7-40ff-b041-4f08412f4ab1',title:'Intervención en Fresno',category:'Obras',sector:'RN 50 · Fresno',author:'AnaModeración',email:'ana.moderacion@example.test',text:'Personal de mantenimiento en el carril de descenso.',observed:'09:10',signals:0,hidden:false}
+];
+const moderatorId='b98af375-b82b-44a7-ade6-9121af971184';
+const users=alerts.map((a,i)=>({id:['0cb5cd01-f55f-49d3-9d40-4a302339d273','c261bbb8-452e-4a1d-bc41-567af009f315','a3b9826a-23d7-40f8-9762-834490553460',moderatorId,'311dd4a3-99d7-426d-91e9-cdc2bcda6beb'][i],alias:a.author,email:a.email,suspended:i===2,role:i>=3?'ADMIN':'TRANSPORTISTA'}));
+function suspensionBlock(account){
+ if(account.id===moderatorId)return 'Tu propia cuenta está protegida frente a la suspensión.';
+ if(account.role==='ADMIN')return 'Solo se permite suspender cuentas de transportistas. La autora tiene rol de moderadora.';
+ return '';
+}
+const reports=[
+ {id:'3a471a53-03da-478d-98cb-f7e992f98f85',alert:0,reporter:'MartaVía',email:'martavia@example.test',reason:'La apertura fue esta mañana. El aviso todavía muestra paso restringido.',at:'08:10',state:'open'},
+ {id:'da76cc48-b0fb-4516-9355-dc78462c67f1',alert:1,reporter:'TolimaSur',email:'tolimasur@example.test',reason:'La descripción corresponde a una obra del mes pasado.',at:'08:29',state:'open'},
+ {id:'99ac1cfe-ae9a-43ea-89cf-dea2f6650a24',alert:2,reporter:'VíaCentro',email:'viacentro@example.test',reason:'La imagen y el aviso corresponden a otro tramo.',at:'06:22',state:'resolved'},
+ {id:'ab87e98c-31a4-44b1-a43e-3a36e20acf33',alert:3,reporter:'TramoSur',email:'tramosur@example.test',reason:'El punto marcado queda después del desvío.',at:'08:46',state:'open'},
+ {id:'99f9cfdb-2f44-4afd-89eb-2fbfa766a700',alert:4,reporter:'AndesRuta',email:'andesruta@example.test',reason:'Las obras finalizaron antes de la hora indicada.',at:'09:22',state:'open'}
+];
+const names={hide:'Ocultar alerta',suspend:'Suspender autor',dismiss:'Descartar reporte',restore:'Restaurar alerta',reactivate:'Reactivar cuenta'};
+const past={hide:'Alerta ocultada',suspend:'Autor suspendido',dismiss:'Reporte descartado',restore:'Alerta restaurada',reactivate:'Cuenta reactivada'};
+const history=[
+ {id:'cc00ea44-5a50-4447-a3f8-c90c2c8f4a67',act:'hide',idx:2,report:reports[2].id,at:'26 nov 2026, 07:02',actor:'AnaModeración',reason:'La evidencia corresponde a otro tramo.'},
+ {id:'d963f8af-7cb7-49d2-85df-ff4d39cde8f9',act:'suspend',idx:2,at:'26 nov 2026, 07:15',actor:'AnaModeración',reason:'Publicó avisos repetidos con evidencia de otro corredor.'}
+];
+let tab='queue',selected=reports[0].id,pending=null,toastTimer;
+const tabs={queue:'Cola de reportes',hidden:'Alertas ocultas',suspended:'Cuentas suspendidas',history:'Historial'};
+function notify(text){clearTimeout(toastTimer);byId('toast').textContent=text;toastTimer=setTimeout(()=>byId('toast').textContent='',6500)}
+function matches(...fields){const term=normalize(byId('search').value.trim());return fields.some(f=>normalize(String(f||'')).includes(term))}
+function identifier(label,id){return '<details><summary>'+label+'</summary><span class="identifier">'+id+' <button type="button" data-copy="'+id+'">Copiar ID</button></span></details>'}
+function titleOf(d){return ['suspend','reactivate'].includes(d.act)?users[d.idx].alias:alerts[d.idx].title}
+function decisionId(){return crypto.randomUUID()}
+function record(act,idx,reason,report=null,original=null,actor='Moderador demo'){
+ if(act==='hide')alerts[idx].hidden=true;if(act==='restore')alerts[idx].hidden=false;
+ if(act==='suspend')users[idx].suspended=true;if(act==='reactivate')users[idx].suspended=false;
+ if(report)reports.find(r=>r.id===report).state=act==='dismiss'?'dismissed':'resolved';
+ history.push({id:decisionId(),act,idx,report,original,reason,actor,at:new Intl.DateTimeFormat('es-CO',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Bogota'}).format(new Date())});
+}
+function inverse(d){const opposites={hide:'restore',restore:'hide',suspend:'reactivate',reactivate:'suspend'};
+ const opposite=opposites[d.act];if(!opposite||d.original||history.some(entry=>entry.original===d.id))return null;
+ const family=['hide','restore'].includes(d.act)?['hide','restore']:['suspend','reactivate'];
+ return history.filter(h=>h.idx===d.idx&&family.includes(h.act)).at(-1)?.id===d.id?opposite:null}
+function hiddenBadge(){return '<strong class="visibility">Oculta · solo moderación</strong>'}
+function post(a){return '<article class="report"><span class="marker">'+a.category+'</span> '+(a.hidden?hiddenBadge():'')+'<h3>'+a.title+'</h3><p>'+a.text+'</p>'+(a.photo?'<img src="../../../backend/src/main/resources/db/seed/photos/'+a.photo+'" alt="Ilustración sintética del estado de la vía">':'')+'<p class="meta">'+a.author+' · '+a.sector+' · Observada '+a.observed+' · '+a.signals+' confirmaciones</p></article>'}
+function queue(){
+ const rows=reports.filter(r=>{const a=alerts[r.alert];return (byId('state').value==='open'?r.state==='open':r.state!=='open')&&matches(a.title,a.sector,a.author,a.email,r.reporter,r.email,r.reason,a.text)});
+ const r=rows.find(r=>r.id===selected)||rows[0];if(!r)return '<section class="panel empty">No hay reportes que coincidan con estos filtros.</section>';selected=r.id;
+ const a=alerts[r.alert],d=history.find(d=>d.report===r.id);
+ const master=rows.map(item=>'<button class="case" data-case="'+item.id+'" aria-pressed="'+(r===item)+'"><span class="stamp">'+item.at+' · '+(item.state==='dismissed'?'Descartado':item.state==='resolved'?'Resuelto':'Reporte de alerta')+'</span><strong>'+alerts[item.alert].title+'</strong><span class="small">'+item.reporter+'</span></button>').join('');
+ const blocked=suspensionBlock(users[r.alert]);
+ const buttons=['hide','suspend','dismiss'].map(act=>'<button name="action" value="'+act+'" '+(blocked&&act==='suspend'?'data-blocked aria-describedby="suspensionHelp" ':'')+'disabled>'+names[act]+'</button>').join('');
+ const decision=r.state!=='open'?'<div class="decision"><h3>Resolución</h3><p>'+past[d.act]+' · '+safe(d.actor)+'</p><p>'+safe(d.reason)+'</p><small>'+d.at+'</small></div>':'<form class="decision" id="decide"><h3>Registrar decisión</h3><label class="field">Motivo obligatorio<textarea id="reason" rows="2" maxlength="500" aria-describedby="reasonHelp" required></textarea></label><small id="reasonHelp">Escribe un motivo para habilitar las acciones.</small><div class="actions">'+buttons+'</div><small id="suspensionHelp">'+(blocked||'Suspender al autor bloquea su cuenta y revoca sus tokens de refresco.')+'</small></form>';
+ return '<div class="desk"><section class="panel"><div class="list-head"><h2>Reportes '+(r.state==='open'?'abiertos':'resueltos')+'</h2><p class="small">'+rows.length+' en la selección</p></div>'+master+'</section><section class="panel detail" id="detail" tabindex="-1"><h2>Detalle del reporte</h2>'+post(a)+'<dl class="data"><dt>Autor de alerta</dt><dd>'+a.author+'</dd><dt>Reportado por</dt><dd>'+r.reporter+'</dd><dt>Motivo</dt><dd>'+r.reason+'</dd></dl>'+identifier('Identificador del reporte',r.id)+decision+'</section></div>';
+}
+function registry(){const rows=[];
+ if(tab==='history'){for(const d of [...history].reverse()){
+  const a=alerts[d.idx],original=history.find(h=>h.id===d.original);
+  if(!matches(titleOf(d),d.reason,d.actor,a.author,a.email,names[d.act],past[d.act]))continue;
+  const act=inverse(d),target=titleOf(d),reversed=history.some(h=>h.original===d.id);
+  rows.push('<article class="entry"><div class="row"><div><span class="small">'+safe(d.at)+' · '+safe(d.actor)+'</span><h3>'+past[d.act]+'</h3></div>'+(act?'<button data-original="'+d.id+'">Revertir</button>':reversed?'<span class="visibility">Revertida</span>':'')+'</div><p>'+target+' · '+safe(d.reason)+'</p>'+(original?'<p class="small">Revierte «'+past[original.act]+'», registrada el '+safe(original.at)+' por '+safe(original.actor)+'.</p>':'')+identifier('Identificador de decisión',d.id)+'</article>');
+ }}else{const account=tab==='suspended';alerts.forEach((a,idx)=>{const u=users[idx];if(!(account?u.suspended:a.hidden)||!matches(a.title,a.author,a.email,a.sector))return;
+ const act=account?'reactivate':'restore',d=[...history].reverse().find(h=>h.idx===idx&&h.act===(account?'suspend':'hide'));
+ rows.push('<article class="entry"><div class="row"><div><span class="small">'+(account?'Cuenta suspendida':a.category)+'</span> '+(account?'':hiddenBadge())+'<h3>'+(account?u.alias:a.title)+'</h3></div><button data-original="'+d.id+'">'+names[act]+'</button></div><p>'+(account?u.email:a.sector+' · '+a.author)+'</p><p class="small">'+safe(d.reason)+'</p>'+identifier(account?'Identificador de cuenta':'Identificador de alerta',account?u.id:a.id)+'</article>')})}
+ return '<section class="panel"><div class="list-head"><h2>'+tabs[tab]+'</h2></div>'+(rows.join('')||'<p class="empty">Ningún resultado para esta selección.</p>')+'</section>';
+}
+function draw(){document.querySelectorAll('[data-tab]').forEach(b=>{if(b.dataset.tab===tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});byId('stateLabel').hidden=tab!=='queue';const p=byId('preview').value,root=byId('workspace');
+ if(['loading','empty','error'].includes(p)){const block={loading:'Cargando '+tabs[tab].toLowerCase()+'…',empty:'Sin resultados en esta sección.',error:'No pudimos cargar esta sección.'};root.innerHTML='<div class="panel feedback" role="status">'+block[p]+(p==='loading'?'<div class="skeleton"></div>':p==='error'?'<button data-retry>Reintentar</button>':'')+'</div>';return}
+ root.innerHTML=tab==='queue'?queue():registry();
+}
+function validate(area,buttons,help){const valid=Boolean(area.value.trim());buttons.forEach(b=>b.disabled=!valid||b.hasAttribute('data-blocked'));byId(help).textContent=valid?'El motivo quedará en el historial.':'Escribe un motivo para habilitar la acción.'}
+document.addEventListener('input',e=>{
+ if(e.target.id==='search')draw();
+ if(e.target.id==='reason')validate(e.target,document.querySelectorAll('#decide button'),'reasonHelp');
+ if(e.target.id==='modalReason')validate(e.target,[byId('confirm')],'modalHelp');
+});
+byId('state').onchange=draw;byId('preview').onchange=draw;
+byId('theme').onclick=()=>{const root=document.documentElement,light=root.dataset.cabinaTheme!=='light';root.dataset.cabinaTheme=light?'light':'dark';byId('theme').textContent=light?'Modo oscuro':'Modo claro'};
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.tab){tab=b.dataset.tab;byId('search').value='';byId('preview').value='normal';draw()}
+ if(b.dataset.case){selected=b.dataset.case;draw();byId('detail').focus()}
+ if(b.hasAttribute('data-retry')){byId('preview').value='normal';draw()}
+ if(b.dataset.copy){try{await navigator.clipboard.writeText(b.dataset.copy);notify('Identificador copiado.')}catch{const range=document.createRange();range.selectNodeContents(b.parentNode.firstChild);const selection=getSelection();selection.removeAllRanges();selection.addRange(range);notify('Identificador seleccionado. Usa la opción Copiar de tu dispositivo.')}}
+ if(b.dataset.original){pending=history.find(h=>h.id===b.dataset.original);if(!inverse(pending))return;byId('modalTitle').textContent=names[inverse(pending)];byId('modalTarget').textContent=titleOf(pending)+' · Decisión original de '+pending.actor;byId('modalReason').value='';validate(byId('modalReason'),[byId('confirm')],'modalHelp');byId('modal').showModal();byId('modalReason').focus()}
+});
+byId('cancel').onclick=()=>byId('modal').close();
+document.addEventListener('submit',e=>{e.preventDefault();const conflict=byId('preview').value==='conflict';let result='';
+ if(e.target.id==='decide'){const r=reports.find(r=>r.id===selected),reason=byId('reason').value.trim();if(!reason||r.state!=='open')return;
+  if(conflict){record('dismiss',r.alert,'La revisión anterior confirmó que la alerta sigue vigente.',r.id,null,'AnaModeración');byId('state').value='resolved'}
+  else {
+   const act=e.submitter?.value;if(!names[act]||(act==='suspend'&&suspensionBlock(users[r.alert])))return;
+   const visible=Array.from(document.querySelectorAll('[data-case]'),button=>button.dataset.case);
+   const pos=visible.indexOf(r.id);
+   selected=visible[pos+1]||visible.find(id=>id!==r.id)||null;
+   record(act,r.alert,reason,r.id);
+   result=past[act]+'. '+(selected?'Siguiente reporte seleccionado.':'Completaste los reportes abiertos de esta selección.');
+  }
+ }else if(e.target.id==='reverseForm'){const reason=byId('modalReason').value.trim(),act=inverse(pending);if(!reason||!act)return;record(act,pending.idx,conflict?'Revisión concluida por otra moderadora.':reason,null,pending.id,conflict?'AnaModeración':'Moderador demo');byId('modal').close();tab='history'}
+ byId('preview').value='normal';draw();if(result)byId('detail')?.focus();notify(conflict?'Otra moderadora ya registró la decisión. Consulta la resolución vigente.':result||'Decisión registrada en el historial.');
+});draw();
+</script></body></html>

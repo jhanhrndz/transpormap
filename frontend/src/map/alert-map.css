@@ -1,0 +1,56 @@
+.authenticated-shell .map-viewport { height: calc(100svh - 7rem); }
+.authenticated-shell .map-viewport, .map-screen .alert-map { background: var(--cabina-ground); }
+.alert-map-outline { fill: var(--cabina-control-line); stroke: var(--cabina-control-line); }
+.alert-map-pin.pin-high { --pin-color: var(--negative); }
+.alert-map-pin.pin-medium { --pin-color: var(--warning); }
+.alert-map-pin.pin-low { --pin-color: var(--positive); }
+.alert-map-pin.pin-unknown { --pin-color: var(--cabina-primary); }
+.map-popup-title {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: .375rem .625rem;
+  color: var(--cabina-brand-text);
+  background: var(--cabina-surface);
+  border: 1px solid var(--cabina-control-line);
+  border-radius: var(--radius-control);
+  line-height: 1.35;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.map-screen .leaflet-popup-content-wrapper, .map-screen .leaflet-popup-tip {
+  background: var(--cabina-surface);
+  color: var(--cabina-ink);
+}
+.map-screen .leaflet-container a.leaflet-popup-close-button { color: var(--cabina-muted); }
+.map-screen .leaflet-control-zoom a { width: 44px; height: 44px; line-height: 44px; }
+.map-location-button {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  padding: 0;
+  color: #172c29;
+  background: #fff;
+  border: 0;
+  border-radius: inherit;
+}
+.map-location-button:hover:not(:disabled) { background: #f4f4f4; }
+.map-location-notice, .map-tile-notice {
+  position: absolute;
+  z-index: 600;
+  margin: 0;
+  padding: .375rem .625rem;
+  font-size: .75rem;
+  color: var(--cabina-ink);
+  background: var(--cabina-surface);
+  border: 1px solid var(--cabina-control-line);
+  border-radius: var(--radius-control);
+}
+.map-location-notice { left: 4rem; bottom: 4.5rem; max-width: min(18rem, calc(100% - 5rem)); }
+.map-tile-notice { z-index: 500; pointer-events: none; right: .75rem; bottom: 4.5rem; max-width: min(15rem, calc(100% - 2rem)); }
+
+@media (max-width: 760px) {
+  .authenticated-shell .map-viewport { height: calc(100svh - 13rem - env(safe-area-inset-bottom)); min-height: 390px; }
+  .map-tile-notice { top: 10rem; bottom: auto; }
+}

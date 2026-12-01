@@ -1,0 +1,21 @@
+.report-location { min-width: 0; margin: 0; display: grid; gap: .625rem; color: var(--cabina-ink); background: var(--cabina-surface); border: 1px solid var(--cabina-line); border-radius: var(--cabina-radius); }
+.report-location-map { min-width: 0; height: clamp(240px, 40vh, 360px); border: 1px solid var(--cabina-control-line, #687f72); border-radius: 4px; background: var(--cabina-ground, #eef0e5); }
+.report-location-outline { fill: var(--cabina-control-line); stroke: var(--cabina-control-line); }
+.report-location-map .leaflet-control-zoom a { width: 44px; height: 44px; line-height: 44px; }
+.report-location-target { min-height: 44px; }
+summary.report-location-target { align-content: center; cursor: pointer; }
+.report-location-feedback { min-height: 1.5em; margin: 0; }
+.report-location-map .placement-marker { display: grid; place-items: center; cursor: grab; }
+.placement-marker span { width: 26px; height: 26px; border: 3px solid var(--cabina-primary-ink); border-radius: 50% 50% 50% 0; background: var(--cabina-primary); transform: translateY(-3px) rotate(-45deg); }
+.placement-marker span::after { content: ""; display: block; margin: 5px; width: 10px; height: 10px; border-radius: 50%; background: var(--cabina-primary-ink); }
+.report-location :focus-visible { outline: 3px solid var(--cabina-brand-text); outline-offset: 2px; }
+.map-section { position: relative; }
+.composer-fields, .composer-location, .composer-submit { display: grid; align-content: start; gap: .875rem; min-width: 0; }
+.composer-submit { grid-column: 1 / -1; border-top: 1px solid var(--cabina-line); padding-top: .75rem; }
+.composer-submit .report-time-note, .composer-submit .feedback { margin: 0; }
+
+@media (min-width: 840px) {
+  .composer.panel { width: min(63rem, calc(100vw - 2rem)); }
+  .composer form { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); column-gap: 1.5rem; }
+  .composer-submit .primary { width: auto; justify-self: end; }
+}
