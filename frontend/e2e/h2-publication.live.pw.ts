@@ -87,7 +87,14 @@ test('publica una ubicación con referencia y la encuentra tras recargar', async
   await page.keyboard.press('Escape');
   await expect(details).toBeHidden();
   await expect(pinTitle).toBeFocused();
+  const originalTitle = await pinTitle.elementHandle();
+  const refreshedMap = page.waitForResponse(response => response.request().method() === 'POST'
+    && new URL(response.url()).pathname === '/v1/alerts/map' && response.ok());
   await page.setViewportSize({ width: 390, height: 844 });
+  await refreshedMap;
+  await expect(page.locator('.map-state')).toHaveCount(0);
+  expect(await pinTitle.evaluate((element, original) => element === original, originalTitle)).toBe(true);
+  await expect(pinTitle).toBeFocused();
   const zoom = (await page.locator('.leaflet-control-zoom-in').boundingBox())!;
   const locate = (await page.getByRole('button', { name: 'Mi ubicación', exact: true }).boundingBox())!;
   expect(locate.x).toBeCloseTo(zoom.x, 0);

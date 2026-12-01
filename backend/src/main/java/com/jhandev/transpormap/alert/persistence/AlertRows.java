@@ -15,7 +15,7 @@ interface AlertRows extends JpaRepository<AlertEntity, UUID> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("from AlertEntity where id = :id")
-    Optional<AlertEntity> findForPhoto(UUID id);
+    Optional<AlertEntity> findLocked(UUID id);
 
     @Query("select count(a), min(a.receivedAt) from AlertEntity a where a.authorId = :author and a.receivedAt > :since")
     jakarta.persistence.Tuple publicationWindow(UUID author, Instant since);

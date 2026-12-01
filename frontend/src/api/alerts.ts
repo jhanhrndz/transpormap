@@ -16,23 +16,58 @@ export type Alert = {
   stillActiveCount?: number;
   noLongerActiveCount?: number;
   isAuthor?: boolean;
+  hidden?: boolean;
   myConfirmation?: { value: 'still_active' | 'no_longer_active'; updatedAt: string } | null;
 };
-export type AlertPage = { items: Alert[]; nextCursor?: string | null };
-export type AlertFilters = { category?: string; severity?: string };
+export type AlertPage = { items: Alert[]; nextCursor?: string | null; total?: number };
+export type AlertFilters = { category?: string; severity?: string; status?: string };
+export type AlertPoint = NonNullable<Alert['location']>;
+export type AlertBounds = { south: number; west: number; north: number; east: number };
+export type AlertCorridor = { start: AlertPoint; end: AlertPoint };
+export type MapAlerts = { items: Alert[]; total: number; truncated: boolean };
 export type MyConfirmation = { isAuthor: boolean; confirmation: { value: 'still_active' | 'no_longer_active'; updatedAt: string } | null };
 export type Profile = { id: string; alias: string; role: 'user' | 'admin' };
 export type ModerationTargetType = 'ALERT' | 'ACCOUNT';
-export type ModerationAction = 'HIDE' | 'RESTORE' | 'SUSPEND' | 'REACTIVATE';
-export type ModerationReport = { id: string; reporterId: string; target: { type: ModerationTargetType; id: string; ownerId: string }; reason: string; createdAt: string };
+export type ModerationAction = 'HIDE' | 'RESTORE' | 'SUSPEND' | 'REACTIVATE' | 'DISMISS';
+export type ModerationQueueAction = Extract<ModerationAction, 'HIDE' | 'SUSPEND' | 'DISMISS'>;
+export type ModerationQueueState = 'open' | 'resolved';
+export type ModerationReport = {
+  id: string; reporterId: string; reporterAlias: string; targetLabel: string;
+  target: { type: ModerationTargetType; id: string; ownerId: string };
+  reason: string; createdAt: string; status: ModerationQueueState | 'dismissed';
+};
 export type ModerationDecision = { id: string; reportId: string | null; moderatorId: string; targetType: ModerationTargetType; targetId: string; action: ModerationAction; reason: string; createdAt: string };
+export type ModerationPage<T = ModerationReport> = { items: T[]; total: number; nextCursor: string | null };
+export type ModerationDetail = {
+  report: ModerationReport;
+  owner: { id: string; alias: string; role: 'USER' | 'ADMIN'; state: 'ACTIVE' | 'SUSPENDED' } | null;
+  alert: Alert | null;
+  decision: (ModerationDecision & { moderatorAlias: string }) | null;
+  allowedActions: ModerationQueueAction[];
+};
+export type ModerationIndicators = { openReports: number; resolvedReports: number; hiddenAlerts: number; suspendedAccounts: number };
+export type ModerationDecisionSummary = Pick<ModerationDecision, 'id' | 'action' | 'reason' | 'createdAt'> & { moderatorAlias: string };
+export type HiddenModerationAlert = {
+  id: string; title: string; category: string; placeReference: string | null; authorAlias: string;
+  hiddenAt: string; latestDecision: ModerationDecisionSummary | null; reversalDecisionId: string | null;
+};
+export type SuspendedModerationAccount = {
+  id: string; alias: string; email: string | null; suspendedAt: string | null;
+  latestDecision: ModerationDecisionSummary | null; reversalDecisionId: string | null;
+};
+export type ModerationHistory = ModerationDecision & {
+  moderatorAlias: string; targetLabel: string; reverses: ModerationDecisionSummary | null; reverted: boolean; reversible: boolean;
+};
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const moderationActions: ModerationAction[] = ['HIDE', 'RESTORE', 'SUSPEND', 'REACTIVATE', 'DISMISS'];
 
 function validModerationReport(value: unknown): value is ModerationReport {
   if (!value || typeof value !== 'object') return false;
   const report = value as Record<string, unknown>;
   if (typeof report.id !== 'string' || !UUID_PATTERN.test(report.id) || typeof report.reporterId !== 'string' || !UUID_PATTERN.test(report.reporterId) ||
+      typeof report.reporterAlias !== 'string' || typeof report.targetLabel !== 'string' ||
+      (report.status !== 'open' && report.status !== 'resolved' && report.status !== 'dismissed') ||
       typeof report.reason !== 'string' || !report.reason.trim() || report.reason.length > 500 || !validTimestamp(report.createdAt) ||
       !report.target || typeof report.target !== 'object') return false;
   const target = report.target as Record<string, unknown>;
@@ -48,8 +83,45 @@ function validModerationDecision(value: unknown): value is ModerationDecision {
     typeof decision.moderatorId === 'string' && UUID_PATTERN.test(decision.moderatorId) &&
     (decision.targetType === 'ALERT' || decision.targetType === 'ACCOUNT') &&
     typeof decision.targetId === 'string' && UUID_PATTERN.test(decision.targetId) &&
-    ['HIDE', 'RESTORE', 'SUSPEND', 'REACTIVATE'].includes(String(decision.action)) &&
+    moderationActions.some(action => action === decision.action) &&
     typeof decision.reason === 'string' && !!decision.reason.trim() && decision.reason.length <= 500 && validTimestamp(decision.createdAt);
+}
+
+function identifier(value: unknown): value is string { return typeof value === 'string' && UUID_PATTERN.test(value); }
+
+function validSummary(value: unknown): value is ModerationDecisionSummary {
+  const item = value as Partial<ModerationDecisionSummary> | null;
+  return !!item && identifier(item.id) && moderationActions.some(action => action === item.action) &&
+    typeof item.reason === 'string' && typeof item.moderatorAlias === 'string' && validTimestamp(item.createdAt);
+}
+
+function validHiddenAlert(value: unknown): value is HiddenModerationAlert {
+  const item = value as Partial<HiddenModerationAlert> | null;
+  return !!item && identifier(item.id) && typeof item.title === 'string' && typeof item.category === 'string' &&
+    (item.placeReference === null || typeof item.placeReference === 'string') && typeof item.authorAlias === 'string' &&
+    validTimestamp(item.hiddenAt) && (item.latestDecision === null || validSummary(item.latestDecision)) &&
+    (item.reversalDecisionId === null || identifier(item.reversalDecisionId));
+}
+
+function validSuspendedAccount(value: unknown): value is SuspendedModerationAccount {
+  const item = value as Partial<SuspendedModerationAccount> | null;
+  return !!item && identifier(item.id) && typeof item.alias === 'string' && (item.email === null || typeof item.email === 'string') &&
+    (item.suspendedAt === null || validTimestamp(item.suspendedAt)) && (item.latestDecision === null || validSummary(item.latestDecision)) &&
+    (item.reversalDecisionId === null || identifier(item.reversalDecisionId));
+}
+
+function validHistory(value: unknown): value is ModerationHistory {
+  if (!validModerationDecision(value)) return false;
+  const item = value as Partial<ModerationHistory>;
+  return typeof item.moderatorAlias === 'string' && typeof item.targetLabel === 'string' &&
+    (item.reverses === null || validSummary(item.reverses)) && typeof item.reverted === 'boolean' && typeof item.reversible === 'boolean';
+}
+
+function validModerationPage<T>(value: unknown, validItem: (value: unknown) => value is T): value is ModerationPage<T> {
+  const page = value as Partial<ModerationPage<T>> | null;
+  return !!page && Array.isArray(page.items) && page.items.every(validItem) &&
+    typeof page.total === 'number' && Number.isSafeInteger(page.total) && page.total >= page.items.length &&
+    (page.nextCursor === null || typeof page.nextCursor === 'string');
 }
 
 function validProfile(value: unknown): value is Profile {
@@ -61,7 +133,8 @@ function validProfile(value: unknown): value is Profile {
 }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly retryAfterSeconds: number | null = null, readonly code?: string) {
+  constructor(readonly status: number, readonly retryAfterSeconds: number | null = null, readonly code?: string,
+    readonly detail?: string, readonly currentState?: string) {
     super(status === 401 || status === 403 ? 'La sesión no permite acceder a las alertas.' : 'No se pudo completar la solicitud.');
   }
 }
@@ -115,13 +188,14 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
     if (cursor) url.searchParams.set('cursor', cursor);
     if (filters.category) url.searchParams.set('category', filters.category);
     if (filters.severity) url.searchParams.set('severity', filters.severity);
+    if (filters.status) url.searchParams.set('status', filters.status);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     let response: Response;
     try {
       response = await transport(url.href, {
         ...init,
-        signal: controller.signal,
+        signal: init.signal ? AbortSignal.any([controller.signal, init.signal]) : controller.signal,
         cache: 'no-store',
         redirect: 'error',
         credentials: 'omit',
@@ -133,12 +207,20 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
       const retryAfterHeader = response.headers.get('Retry-After');
       const retryAfter = retryAfterHeader && /^\d{1,7}$/.test(retryAfterHeader) ? Number(retryAfterHeader) : null;
       let code: string | undefined;
-      if (response.status === 400 && path === '/v1/alerts' && init.method === 'POST'
-          && response.headers.get('Content-Type')?.includes('application/problem+json')) {
+      let detail: string | undefined;
+      let currentState: string | undefined;
+      const isLocationError = response.status === 400 && path === '/v1/alerts' && init.method === 'POST';
+      const isModerationConflict = response.status === 409 && path.startsWith('/v1/admin/moderation/');
+      if ((isLocationError || isModerationConflict) && response.headers.get('Content-Type')?.includes('application/problem+json')) {
         const problem = await response.json().catch(() => null);
-        if (problem?.code === 'location_outside_colombia') code = problem.code;
+        if (isLocationError && problem?.code === 'location_outside_colombia') code = problem.code;
+        if (isModerationConflict) {
+          if (typeof problem?.code === 'string') code = problem.code;
+          if (typeof problem?.detail === 'string') detail = problem.detail;
+          if (typeof problem?.currentState === 'string') currentState = problem.currentState;
+        }
       }
-      throw new ApiError(response.status, retryAfter, code);
+      throw new ApiError(response.status, retryAfter, code, detail, currentState);
     }
     if (init.method === 'POST' && path.endsWith('/photo')) {
       if (response.status !== 204) throw new Error('La carga de la foto aún no está confirmada.');
@@ -149,18 +231,30 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
     if (path.endsWith('/confirmation/me') && response.status !== 200) throw new Error('No se pudo consultar la confirmación.');
     if (init.method === 'POST' && path === '/v1/alerts' && response.status !== 200 && response.status !== 201) throw new Error('La publicación aún no está confirmada.');
     if (init.method === 'POST' && path === '/v1/moderation/reports' && response.status !== 200 && response.status !== 201) throw new Error('El reporte aún no está confirmado.');
-    if (init.method === 'POST' && path === '/v1/admin/moderation/decisions' && response.status !== 204) throw new Error('La acción de moderación aún no está confirmada.');
+    if (init.method === 'POST' && path.startsWith('/v1/admin/moderation/decisions') && response.status !== 204) throw new Error('La acción de moderación aún no está confirmada.');
     if (init.method === 'GET' && path.startsWith('/v1/admin/moderation/reports') && response.status !== 200) throw new Error('No se confirmó la cola de moderación.');
     if (init.method === 'GET' && path.startsWith('/v1/admin/moderation/decisions') && response.status !== 200) throw new Error('No se confirmó el historial de moderación.');
     if (response.status === 204) return null;
     return await response.json();
     } finally { clearTimeout(timeout); }
   }
+
+  async function registry<T>(token: string, path: string, validItem: (value: unknown) => value is T,
+      search: string, cursor?: string, signal?: AbortSignal): Promise<ModerationPage<T>> {
+    const params = new URLSearchParams({ limit: '20' });
+    if (search.trim()) params.set('search', search.trim());
+    const result = await request(token, { signal }, cursor, `/v1/admin/moderation/${path}?${params}`);
+    if (!validModerationPage(result, validItem)) throw new Error('El listado de moderación no es válido.');
+    return result;
+  }
   function pageOf(result: unknown): AlertPage {
     if (!result || typeof result !== 'object' || !('items' in result) || !Array.isArray(result.items)) throw new Error('La respuesta de alertas no es válida.');
     if (!result.items.every(item => item && typeof item === 'object' &&
       ['id', 'title', 'description', 'category', 'observedAt', 'status', 'authorAlias'].every(key => typeof item[key] === 'string') && validLocation(item.location))) throw new Error('La respuesta contiene alertas incompletas.');
     if ('nextCursor' in result && result.nextCursor !== null && typeof result.nextCursor !== 'string') throw new Error('El cursor no es válido.');
+    if ('total' in result && (typeof result.total !== 'number' || !Number.isSafeInteger(result.total) || result.total < result.items.length)) {
+      throw new Error('El total de alertas no es válido.');
+    }
     return result as AlertPage;
   }
   return {
@@ -186,8 +280,21 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
     },
     async nearby(token: string, center: { latitude: number; longitude: number }, cursor?: string, filters: AlertFilters = {}): Promise<AlertPage> {
       if (!validLocation(center)) throw new Error('Las coordenadas no son válidas.');
-      const body = { center, radiusMeters: 20000, limit: 25, status: 'active', ...(cursor ? { cursor } : {}), ...filters };
+      const body = { center, radiusMeters: 20000, limit: 25, ...(cursor ? { cursor } : {}), ...filters };
       return pageOf(await request(token, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }, undefined, '/v1/alerts/nearby'));
+    },
+    async corridor(token: string, corridor: AlertCorridor, cursor?: string, filters: AlertFilters = {}): Promise<AlertPage> {
+      return pageOf(await request(token, { method: 'POST', body: JSON.stringify({ ...corridor, ...filters, cursor }),
+        headers: { 'Content-Type': 'application/json' } }, undefined, '/v1/alerts/corridor'));
+    },
+    async map(token: string, bounds: AlertBounds, filters: AlertFilters, location: { center?: AlertPoint; corridor?: AlertCorridor }, signal?: AbortSignal): Promise<MapAlerts> {
+      const result = await request(token, { method: 'POST', body: JSON.stringify({ bounds, ...filters, ...location }),
+        headers: { 'Content-Type': 'application/json' }, signal }, undefined, '/v1/alerts/map');
+      const page = pageOf(result);
+      if (page.total === undefined || !('truncated' in (result as object)) || typeof (result as MapAlerts).truncated !== 'boolean') {
+        throw new Error('La respuesta del mapa no es válida.');
+      }
+      return result as MapAlerts;
     },
     async confirm(token: string, alertId: string, value: 'still_active' | 'no_longer_active'): Promise<void> {
       const result = await request(token, { method: 'PUT', body: JSON.stringify({ value }), headers: { 'Content-Type': 'application/json' } }, undefined, `/v1/alerts/${encodeURIComponent(alertId)}/confirmation`);
@@ -214,21 +321,58 @@ export function createAlertsApi(baseUrl: string, transport: typeof fetch = fetch
           !('created' in result) || typeof result.created !== 'boolean') throw new Error('El recibo de moderación no es válido.');
       return result as { id: string; created: boolean };
     },
-    async moderationReports(token: string): Promise<ModerationReport[]> {
-      const result = await request(token, {}, undefined, '/v1/admin/moderation/reports?limit=50');
-      if (!Array.isArray(result) || !result.every(validModerationReport)) throw new Error('La cola de moderación no es válida.');
+    async moderationReports(token: string, state: ModerationQueueState, search = '', cursor?: string, signal?: AbortSignal): Promise<ModerationPage> {
+      const params = new URLSearchParams({ state, limit: '20' });
+      if (search.trim()) params.set('search', search.trim());
+      const result = await request(token, { signal }, cursor, `/v1/admin/moderation/reports?${params}`);
+      if (!validModerationPage(result, validModerationReport)) throw new Error('La cola de moderación no es válida.');
       return result;
     },
-    async moderationDecisions(token: string): Promise<ModerationDecision[]> {
-      const result = await request(token, {}, undefined, '/v1/admin/moderation/decisions?limit=50');
-      if (!Array.isArray(result) || !result.every(validModerationDecision)) throw new Error('El historial de moderación no es válido.');
-      return result;
+    async moderationReport(token: string, id: string, signal?: AbortSignal): Promise<ModerationDetail> {
+      if (!UUID_PATTERN.test(id)) throw new Error('El reporte no es válido.');
+      const result = await request(token, { signal }, undefined, `/v1/admin/moderation/reports/${id}`) as Partial<ModerationDetail> | null;
+      if (!result || !validModerationReport(result.report) || result.report.id !== id ||
+          !Array.isArray(result.allowedActions) || !result.allowedActions.every(action => action === 'HIDE' || action === 'SUSPEND' || action === 'DISMISS') ||
+          (result.owner !== null && (!result.owner || result.owner.id !== result.report.target.ownerId || typeof result.owner.alias !== 'string' ||
+            !['USER', 'ADMIN'].includes(result.owner.role) || !['ACTIVE', 'SUSPENDED'].includes(result.owner.state))) ||
+          (result.decision !== null && (!validModerationDecision(result.decision) || result.decision.reportId !== id || typeof result.decision.moderatorAlias !== 'string'))) {
+        throw new Error('El detalle del reporte no es válido.');
+      }
+      if (result.alert !== null) {
+        if (result.alert?.id !== result.report.target.id) throw new Error('La alerta reportada no es válida.');
+        pageOf({ items: [result.alert] });
+      }
+      return result as ModerationDetail;
+    },
+    moderationDecisions(token: string, search = '', cursor?: string, signal?: AbortSignal) {
+      return registry(token, 'decisions', validHistory, search, cursor, signal);
+    },
+    hiddenModerationAlerts(token: string, search = '', cursor?: string, signal?: AbortSignal) {
+      return registry(token, 'hidden-alerts', validHiddenAlert, search, cursor, signal);
+    },
+    suspendedModerationAccounts(token: string, search = '', cursor?: string, signal?: AbortSignal) {
+      return registry(token, 'suspended-accounts', validSuspendedAccount, search, cursor, signal);
+    },
+    async moderationIndicators(token: string, signal?: AbortSignal): Promise<ModerationIndicators> {
+      const items = await request(token, { signal }, undefined, '/v1/admin/moderation/indicators') as Partial<ModerationIndicators> | null;
+      if (!items || ![items.openReports, items.resolvedReports, items.hiddenAlerts, items.suspendedAccounts]
+        .every(count => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)) {
+        throw new Error('Los indicadores de moderación no son válidos.');
+      }
+      return items as ModerationIndicators;
+    },
+    async reverseModeration(token: string, decisionId: string, motive: string): Promise<void> {
+      const reason = motive.trim();
+      if (!identifier(decisionId) || !reason || [...reason].length > 500) throw new Error('La reversión no es válida.');
+      await request(token, { method: 'POST', body: JSON.stringify({ reason }), headers: { 'Content-Type': 'application/json' } },
+        undefined, `/v1/admin/moderation/decisions/${decisionId}/reversal`);
     },
     async decideModeration(token: string, input: { targetType: ModerationTargetType; targetId: string; reportId?: string; action: ModerationAction; reason: string }): Promise<void> {
       const reason = input.reason.trim();
       if ((input.targetType !== 'ALERT' && input.targetType !== 'ACCOUNT') || !UUID_PATTERN.test(input.targetId) ||
           (input.reportId !== undefined && !UUID_PATTERN.test(input.reportId)) ||
-          !['HIDE', 'RESTORE', 'SUSPEND', 'REACTIVATE'].includes(input.action) || !reason || [...reason].length > 500) {
+          !moderationActions.includes(input.action) || (input.action === 'DISMISS' && input.reportId === undefined) ||
+          !reason || [...reason].length > 500) {
         throw new Error('La decisión no cumple las reglas de validación.');
       }
       await request(token, { method: 'POST', body: JSON.stringify({ ...input, reason }), headers: { 'Content-Type': 'application/json' } },

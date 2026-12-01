@@ -1,16 +1,20 @@
 package com.jhandev.transpormap.identity.session;
 
+import com.jhandev.transpormap.identity.AccountSuspended;
 import com.jhandev.transpormap.identity.persistence.AccountRepository;
 import com.jhandev.transpormap.identity.persistence.AccountRepository.Account;
+import com.jhandev.transpormap.identity.persistence.AccountRepository.ModerationAccount;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -50,7 +54,11 @@ public class LocalSessionService {
         if (!supported || !matches || !account.active()) {
             throw new InvalidCredentials();
         }
-        return openSession(account.account());
+        UUID accountId = account.account().id();
+        if (accounts.lockForModeration(accountId).filter(ModerationAccount::active).isEmpty()) {
+            throw new InvalidCredentials();
+        }
+        return openSession(accounts.findActiveById(accountId).orElseThrow(InvalidCredentials::new));
     }
 
     @Transactional
@@ -75,6 +83,12 @@ public class LocalSessionService {
     @Transactional(isolation = Isolation.READ_COMMITTED, noRollbackFor = InvalidRefresh.class)
     public IssuedSession refresh(String refreshToken) {
         String hash = RefreshToken.digest(refreshToken);
+        if (hash == null) throw new InvalidRefresh();
+        UUID accountId = tokens.findAccountId(hash).orElseThrow(InvalidRefresh::new);
+        // Suspension acquires these locks in the same order as refresh and login.
+        if (accounts.lockForModeration(accountId).filter(ModerationAccount::active).isEmpty()) {
+            throw new InvalidRefresh();
+        }
         var session = lockSession(hash);
         var now = clock.instant();
         if (!session.isActive(now)) throw new InvalidRefresh();
@@ -84,11 +98,7 @@ public class LocalSessionService {
             throw new InvalidRefresh();
         }
         if (current.isExpired(now)) throw new InvalidRefresh();
-        var account = accounts.findActiveById(session.accountId()).orElse(null);
-        if (account == null) {
-            session.revoke(now);
-            throw new InvalidRefresh();
-        }
+        var account = accounts.findActiveById(accountId).orElseThrow(InvalidRefresh::new);
         current.markUsed(now);
         return issue(session, account, now);
     }
@@ -99,6 +109,12 @@ public class LocalSessionService {
         if (hash != null) {
             tokens.findSessionId(hash).flatMap(sessions::findLocked).ifPresent(session -> session.revoke(clock.instant()));
         }
+    }
+
+    @EventListener
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void onAccountSuspended(AccountSuspended event) {
+        sessions.revokeForAccount(event.accountId(), event.occurredAt());
     }
 
     private RefreshSession lockSession(String hash) {

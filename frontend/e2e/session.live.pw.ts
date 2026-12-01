@@ -66,9 +66,16 @@ test('moderator opens the real moderation queue', async ({ page }) => {
   await account.press('Escape');
   await expect(account).toBeFocused();
   await expect(page.getByRole('button', { name: 'Cerrar sesión', exact: true })).toBeHidden();
+  await account.click();
+  await page.getByRole('heading', { name: 'Resumen', exact: true }).click();
+  await expect(account).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Cerrar sesión', exact: true })).toBeHidden();
+  await account.click();
   const reports = responseFor(page, 'GET', '/v1/admin/moderation/reports');
   await page.getByRole('button', { name: 'Moderación', exact: true }).click();
   expect((await reports).status()).toBe(200);
+  await expect(account).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Cerrar sesión', exact: true })).toBeHidden();
   await signOut(page);
 });
 

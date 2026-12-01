@@ -6,11 +6,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.UUID;
 
-public final class LocalPhotoStorage {
+public final class LocalPhotoStorage implements PhotoStorage {
     private final Path directory;
     public LocalPhotoStorage(Path directory) { this.directory = directory.toAbsolutePath().normalize(); }
 
-    String save(byte[] content) throws IOException {
+    public String save(byte[] content) throws IOException {
         Files.createDirectories(directory);
         Path temporary = Files.createTempFile(directory, ".photo-", ".tmp");
         String key = UUID.randomUUID() + ".jpg";
@@ -23,8 +23,8 @@ public final class LocalPhotoStorage {
         } finally { Files.deleteIfExists(temporary); }
     }
 
-    byte[] read(String key) throws IOException { return Files.readAllBytes(resolve(key)); }
-    void delete(String key) throws IOException { Files.deleteIfExists(resolve(key)); }
+    public byte[] read(String key) throws IOException { return Files.readAllBytes(resolve(key)); }
+    public void delete(String key) throws IOException { Files.deleteIfExists(resolve(key)); }
 
     private Path resolve(String key) {
         if (key == null || !key.matches("[0-9a-fA-F-]{36}\\.jpg")) throw new IllegalArgumentException("Identificador de foto inválido.");

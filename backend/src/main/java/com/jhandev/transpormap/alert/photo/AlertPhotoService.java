@@ -12,9 +12,9 @@ public final class AlertPhotoService {
     public static final class Forbidden extends RuntimeException {}
     private final AccountRepository accounts;
     private final AlertRepository alerts;
-    private final LocalPhotoStorage storage;
+    private final PhotoStorage storage;
 
-    public AlertPhotoService(AccountRepository accounts, AlertRepository alerts, LocalPhotoStorage storage) {
+    public AlertPhotoService(AccountRepository accounts, AlertRepository alerts, PostgresPhotoStorage storage) {
         this.accounts = accounts; this.alerts = alerts; this.storage = storage;
     }
 

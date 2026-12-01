@@ -1,3 +1,18 @@
+.feed-desktop-title {
+  position: sticky;
+  z-index: 11;
+  top: 60px;
+  padding: .875rem 0 1.125rem;
+  color: var(--cabina-ink);
+  background: var(--cabina-ground);
+}
+.feed-desktop-title h1 { margin: 0; }
+.feed-desktop-title p:last-child { margin: .375rem 0 0; color: var(--cabina-muted); }
+.feed-desktop-title[data-compact="true"] { padding-block: .5rem; border-bottom: 1px solid var(--cabina-line); }
+.feed-desktop-title[data-compact="true"] h1 { font-size: 1.375rem; }
+.feed-desktop-title[data-compact="true"] p { display: none; }
+.feed-desktop-title[data-compact="true"] + .alert-feed-layout .feed-tools { top: 111px; }
+
 .alert-feed-layout {
   display: grid;
   grid-template-columns: minmax(0, 2.1fr) minmax(13rem, 1fr);
@@ -29,6 +44,7 @@
 .feed-filters { display: grid; gap: .875rem; }
 .feed-filters h2 { margin: .875rem 0 0; font-size: 1.125rem; }
 .feed-filters .field-pair { grid-template-columns: 1fr; gap: .625rem; }
+.feed-tools:has(.search-tools[open]) { max-height: calc(100dvh - 120px); overflow: auto; }
 .feed-filters label { margin: 0; }
 .feed-query { border-top: 1px solid var(--cabina-line); padding-top: .75rem; }
 .feed-query h3 { margin: 0; font-size: .9375rem; }
@@ -37,9 +53,11 @@
 .feed-mobile-title { display: none; }
 
 @media (max-width: 760px) {
+  .feed-desktop-title { display: none; }
   .product-shell[data-section="alerts"] .page-heading { display: none; }
   .alert-feed-layout { display: flex; flex-direction: column; gap: .625rem; }
   .feed-tools { z-index: 10; top: 60px; align-self: stretch; padding: .5rem .625rem; }
+  .feed-tools:has(.search-tools[open]) { max-height: calc(100dvh - 130px); }
   .feed-tools[data-collapsed="true"]:not(:has(:focus-visible)) {
     opacity: 0;
     pointer-events: none;
@@ -49,7 +67,7 @@
   .feed-mobile-title h1 { margin: 0; font-size: 1.5rem; }
   .feed-tools .feed-publish { min-height: 44px; }
   .feed-filters:not([data-expanded="true"]) { display: none; }
-  .feed-filters .field-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .feed-filters > .field-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cabina-feed.feed.panel { align-self: center; padding-inline: .1875rem; }
   .cabina-feed > h2 { font-size: 1rem; margin: 0 0 .625rem; }
 }

@@ -7,7 +7,6 @@ import jakarta.validation.constraints.Size;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
-import java.util.Objects;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
@@ -74,7 +73,9 @@ class LocalSessionController {
 
     @PostMapping("/session/refresh")
     ResponseEntity<TokenResponse> refresh(@CookieValue(name = COOKIE, required = false) String refresh) {
-        limiter.acquire(SessionAttemptLimiter.Operation.REFRESH, Objects.toString(RefreshToken.digest(refresh), ""));
+        String digest = RefreshToken.digest(refresh);
+        if (digest == null) throw new LocalSessionService.InvalidRefresh();
+        limiter.acquire(SessionAttemptLimiter.Operation.REFRESH, digest);
         return issue(sessions.refresh(refresh), HttpStatus.OK);
     }
 

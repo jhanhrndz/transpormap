@@ -3,6 +3,7 @@ package com.jhandev.transpormap.moderation.api;
 import com.jhandev.transpormap.moderation.ModerationRepository;
 import com.jhandev.transpormap.moderation.ModerationService;
 import java.sql.SQLException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -21,14 +22,24 @@ public class ModerationApiAdvice {
         return problem(HttpStatus.FORBIDDEN, "La cuenta no tiene permisos para esta operación");
     }
 
-    @ExceptionHandler(ModerationService.NotFound.class)
+    @ExceptionHandler({ModerationService.NotFound.class, ModerationRepository.NotFound.class})
     ProblemDetail notFound() {
         return problem(HttpStatus.NOT_FOUND, "Recurso de moderación no disponible");
     }
 
-    @ExceptionHandler({ModerationRepository.Conflict.class, IllegalArgumentException.class})
-    ProblemDetail conflict() {
-        return problem(HttpStatus.CONFLICT, "No se pudo completar la operación de moderación");
+    @ExceptionHandler(ModerationRepository.Conflict.class)
+    ResponseEntity<ProblemDetail> conflict(ModerationRepository.Conflict cause) {
+        var body = problem(HttpStatus.CONFLICT, "Conflicto de moderación");
+        body.setDetail(cause.getMessage());
+        body.setProperty("code", cause.code());
+        if (cause.currentState() != null) body.setProperty("currentState", cause.currentState());
+        return ResponseEntity.status(HttpStatus.CONFLICT).header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                .body(body);
+    }
+
+    @ExceptionHandler(IllegalArgumentException.class)
+    ProblemDetail invalidRequest() {
+        return problem(HttpStatus.BAD_REQUEST, "Solicitud de moderación inválida");
     }
 
     @ExceptionHandler(ModerationRepository.RateLimited.class)

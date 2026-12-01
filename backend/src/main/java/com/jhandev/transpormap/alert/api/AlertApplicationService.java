@@ -3,6 +3,7 @@ package com.jhandev.transpormap.alert.api;
 import com.jhandev.transpormap.alert.CreateAlertCommand;
 import com.jhandev.transpormap.alert.ColombiaCoverage;
 import com.jhandev.transpormap.alert.GeoPoint;
+import com.jhandev.transpormap.alert.AlertSearch;
 import com.jhandev.transpormap.alert.persistence.AlertRepository;
 import com.jhandev.transpormap.identity.persistence.AccountRepository;
 import java.sql.SQLException;
@@ -27,8 +28,10 @@ public final class AlertApplicationService {
             GeoPoint location, Instant observedAt, String roadName, GeoPoint segmentStart, GeoPoint segmentEnd,
             String authorAlias, Instant receivedAt, Instant expiresAt, String status, String photoStatus,
             long stillActiveCount, long noLongerActiveCount, Instant latestConfirmationAt, String closureReason,
-            boolean isAuthor, MyConfirmation myConfirmation, String placeReference) {}
-    public record Page(List<View> items, String nextCursor) {}
+            boolean isAuthor, MyConfirmation myConfirmation, String placeReference, boolean hidden) {}
+    public record Page(List<View> items, String nextCursor, long total) {
+        public Page(List<View> items, String nextCursor) { this(items, nextCursor, items.size()); }
+    }
     public record Created(View alert, boolean created) {}
 
     public AlertApplicationService(AccountRepository accounts, AlertRepository alerts, Clock clock) {
@@ -44,33 +47,38 @@ public final class AlertApplicationService {
         return list(jwt,limit,cursor,null,null);
     }
     public Page list(Jwt jwt,int limit,String cursor,String category,String severity) throws SQLException {
+        return list(jwt,limit,cursor,category,severity,null);
+    }
+    public Page list(Jwt jwt,int limit,String cursor,String category,String severity,String status) throws SQLException {
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("Límite inválido");
-        if (category!=null) AlertCategoryMapper.fromApi(category);
-        if (severity!=null) AlertFieldMapper.severity(severity);
+        var search = new AlertSearch(AlertSearch.WORLD,null,null,category,severity,status);
+        String identity=optional(category)+"|"+optional(severity)+"|"+optional(status)+"|";
         Instant before=null; UUID beforeId=null;
         if (cursor != null) {
             try {
                 if (cursor.length()>200) throw new IllegalArgumentException();
                 String decoded=new String(Base64.getUrlDecoder().decode(cursor),StandardCharsets.UTF_8);
-                String[] fields=decoded.split("\\|",-1);
-                if (fields.length != 4 || !fields[0].equals(category==null ? "~" : category)
-                        || !fields[1].equals(severity==null ? "~" : severity)) throw new IllegalArgumentException();
-                before=Instant.parse(fields[2]); beforeId=UUID.fromString(fields[3]);
+                if (!decoded.startsWith(identity)) throw new IllegalArgumentException();
+                String[] fields=decoded.substring(identity.length()).split("\\|",-1);
+                if (fields.length != 2) throw new IllegalArgumentException();
+                before=Instant.parse(fields[0]); beforeId=UUID.fromString(fields[1]);
             } catch (RuntimeException e) { throw new IllegalArgumentException("Cursor inválido"); }
         }
         UUID accountId=account(jwt);
-        var records=category==null && severity==null ? alerts.listVisible(accountId,limit+1,before,beforeId)
-                : alerts.listVisible(accountId,limit+1,before,beforeId,category,severity);
+        Instant now=clock.instant();
+        var result=alerts.map(accountId,search,now,limit+1,before,beforeId);
+        var records=result.items();
         boolean more=records.size()>limit;
         var visible=more ? records.subList(0,limit) : records;
         String next=null;
         if (more) {
             var last=visible.getLast();
             next=Base64.getUrlEncoder().withoutPadding().encodeToString(
-                    ((category==null ? "~" : category)+"|"+(severity==null ? "~" : severity)+"|"+last.receivedAt()+"|"+last.id()).getBytes(StandardCharsets.UTF_8));
+                    (identity+last.receivedAt()+"|"+last.id()).getBytes(StandardCharsets.UTF_8));
         }
-        return new Page(visible.stream().map(alert -> view(alert,accountId)).toList(),next);
+        return new Page(visible.stream().map(alert -> viewAt(alert,accountId,now)).toList(),next,result.total());
     }
+    private static String optional(String value) { return value==null ? "~" : value; }
     public View find(Jwt jwt,UUID id) throws SQLException {
         UUID accountId=account(jwt);
         return view(alerts.findVisible(accountId,id).orElseThrow(NotFound::new),accountId);
@@ -101,6 +109,6 @@ public final class AlertApplicationService {
                 a.observedAt(),a.roadName(),a.segmentStart(),a.segmentEnd(),a.authorAlias(),a.receivedAt(),
                 a.expiresAt(),status,a.photoStatus(),a.stillActiveCount(),a.noLongerActiveCount(),a.latestConfirmationAt(),null,
                 accountId.equals(a.authorId()),a.myConfirmation()==null ? null : new MyConfirmation(a.myConfirmation(),a.myConfirmationAt()),
-                a.placeReference());
+                a.placeReference(), a.hidden());
     }
 }

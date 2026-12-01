@@ -3,6 +3,7 @@ package com.jhandev.transpormap.alert.persistence;
 import com.jhandev.transpormap.alert.AlertTimeRules;
 import com.jhandev.transpormap.alert.CreateAlertCommand;
 import com.jhandev.transpormap.alert.GeoPoint;
+import com.jhandev.transpormap.alert.AlertSearch;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import java.io.ByteArrayOutputStream;
@@ -22,6 +23,7 @@ import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
@@ -36,7 +38,8 @@ class JpaAlertRepository implements AlertRepository {
                    mine.value, mine.updatedAt
             from AlertEntity a join AccountEntity author on author.id = a.authorId
             left join AlertConfirmationProjection mine on mine.alertId = a.id and mine.voterId = :account
-            where a.removedAt is null
+            where (a.removedAt is null or exists (
+                select 1 from AccountEntity viewer where viewer.id = :account and viewer.role = 'ADMIN'))
             """;
     private static final String ORDER = " order by a.receivedAt desc, a.id desc";
 
@@ -93,7 +96,7 @@ class JpaAlertRepository implements AlertRepository {
     @Override
     public boolean attachPhoto(UUID account, UUID alertId, String key, int size, String sha256) {
         requireActive(account, LockModeType.PESSIMISTIC_READ);
-        var alert = rows.findForPhoto(alertId).orElseThrow(Unavailable::new);
+        var alert = rows.findLocked(alertId).orElseThrow(Unavailable::new);
         if (!account.equals(alert.authorId) || alert.removedAt != null) throw new Unavailable();
         var photo = entityManager.find(AlertPhotoEntity.class, alertId);
         if (photo != null) {
@@ -111,9 +114,23 @@ class JpaAlertRepository implements AlertRepository {
         requireActive(account, LockModeType.PESSIMISTIC_READ);
         return entityManager.createQuery("""
                 select photo from AlertPhotoEntity photo join AlertEntity a on a.id = photo.alertId
-                where a.id = :id and a.removedAt is null
-                """, AlertPhotoEntity.class).setParameter("id", alertId).getResultList().stream().findFirst()
+                where a.id = :id and (a.removedAt is null or exists (
+                    select 1 from AccountEntity viewer where viewer.id = :account and viewer.role = 'ADMIN'))
+                """, AlertPhotoEntity.class).setParameter("id", alertId).setParameter("account", account)
+                .getResultList().stream().findFirst()
                 .map(AlertPhotoEntity::metadata);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<ModerationAlert> lockForModeration(UUID id) {
+        return rows.findLocked(id).map(alert -> new ModerationAlert(alert.authorId, alert.removedAt));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void setHiddenAt(UUID id, Instant hiddenAt) {
+        rows.getReferenceById(id).setHiddenAt(hiddenAt);
     }
 
     @Override
@@ -183,6 +200,66 @@ class JpaAlertRepository implements AlertRepository {
                 .getResultList().stream().map(JpaAlertRepository::visible).toList();
     }
 
+    @Override
+    public MapResult map(UUID account, AlertSearch search, Instant now, int limit) {
+        return map(account,search,now,limit,null,null);
+    }
+
+    @Override
+    public MapResult map(UUID account, AlertSearch search, Instant now, int limit, Instant before, UUID beforeId) {
+        if (search == null || search.bounds() == null || now == null || limit < 1 || limit > 500
+                || (before==null)!=(beforeId==null)) {
+            throw new IllegalArgumentException("Consulta de mapa inválida");
+        }
+        requireActive(account, LockModeType.PESSIMISTIC_READ);
+        String spatial=postgisSchema();
+        String where=" from transpormap_private.tm_alert a where (a.removed_at is null or exists "
+                + "(select 1 from transpormap_private.tm_account viewer where viewer.id = :viewer and viewer.role = 'ADMIN')) and " + spatial
+                + ".ST_Intersects(a.location," + spatial + ".ST_MakeEnvelope(:west,:south,:east,:north,4326))";
+        if (search.category()!=null) where+=" and a.category=:category";
+        if (search.severity()!=null) where+=" and a.severity=:severity";
+        if ("active".equals(search.status())) where+=" and a.closed_at is null and a.expires_at>:now";
+        if ("expired".equals(search.status())) where+=" and a.closed_at is null and a.expires_at<=:now";
+        if ("closed".equals(search.status())) where+=" and a.closed_at is not null";
+        if (search.center()!=null) where+=" and " + spatial + ".ST_DWithin(cast(a.location as " + spatial
+                + ".geography),cast("+spatial+".ST_SetSRID("+spatial+".ST_MakePoint(:lon,:lat),4326) as "
+                + spatial + ".geography),:radiusMeters)";
+        if (search.corridor()!=null) where+=" and " + spatial + ".ST_DWithin(cast(a.location as " + spatial
+                + ".geography),cast("+spatial+".ST_SetSRID("+spatial+".ST_MakeLine("
+                + spatial+".ST_MakePoint(:startLon,:startLat),"+spatial+".ST_MakePoint(:endLon,:endLat)),4326) as "
+                + spatial + ".geography),1000)";
+        var countQuery=entityManager.createNativeQuery("select count(*)"+where).setParameter("viewer",account);
+        bindMap(countQuery,search,now);
+        long total=((Number)countQuery.getSingleResult()).longValue();
+        if(total==0) return new MapResult(List.of(),0);
+        String cursor=before==null ? "" : " and (a.received_at,a.id) < (:before,:beforeId)";
+        var idsQuery=entityManager.createNativeQuery("select a.id"+where+cursor+" order by a.received_at desc,a.id desc",UUID.class)
+                .setParameter("viewer",account);
+        bindMap(idsQuery,search,now);
+        if(before!=null) idsQuery.setParameter("before",before).setParameter("beforeId",beforeId);
+        idsQuery.setMaxResults(limit);
+        var ids=idsQuery.getResultList();
+        if(ids.isEmpty()) return new MapResult(List.of(),total);
+        var records=entityManager.createQuery(SELECT_VISIBLE+" and a.id in :ids"+ORDER,Object[].class)
+                .setParameter("account",account).setParameter("ids",ids).getResultList().stream()
+                .map(JpaAlertRepository::visible).toList();
+        return new MapResult(records,total);
+    }
+
+    private static void bindMap(jakarta.persistence.Query query,AlertSearch search,Instant now) {
+        var b=search.bounds();
+        query.setParameter("west",b.west()).setParameter("south",b.south())
+                .setParameter("east",b.east()).setParameter("north",b.north());
+        if(search.category()!=null) query.setParameter("category",search.category());
+        if(search.severity()!=null) query.setParameter("severity",search.severity());
+        if("active".equals(search.status()) || "expired".equals(search.status())) query.setParameter("now",now);
+        if(search.center()!=null) query.setParameter("lon",search.center().longitude()).setParameter("lat",search.center().latitude())
+                .setParameter("radiusMeters",search.radiusMeters());
+        if(search.corridor()!=null) query.setParameter("startLon",search.corridor().start().longitude())
+                .setParameter("startLat",search.corridor().start().latitude())
+                .setParameter("endLon",search.corridor().end().longitude()).setParameter("endLat",search.corridor().end().latitude());
+    }
+
     private void requireActive(UUID account, LockModeType lock) {
         if (entityManager.createQuery("from AccountEntity where id = :id and state = 'ACTIVE'", Object.class)
                 .setParameter("id", account).setLockMode(lock).getResultList().isEmpty()) {
@@ -222,7 +299,7 @@ class JpaAlertRepository implements AlertRepository {
                 AlertEntity.coordinates(alert.segmentStart), AlertEntity.coordinates(alert.segmentEnd),
                 (String) record[1], alert.receivedAt, alert.expiresAt, alert.closedAt, alert.photoIntent,
                 (long) record[2], (long) record[3], (Instant) record[4], alert.authorId,
-                (String) record[5], (Instant) record[6], alert.placeReference);
+                (String) record[5], (Instant) record[6], alert.placeReference, alert.removedAt != null);
     }
 
     private static String hash(CreateAlertCommand c) {

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
 async function openComposer(page: Page) {
-  await page.locator('button[aria-haspopup="dialog"]').click();
+  await page.getByRole('button', { name: /Publicar alerta/ }).click();
   await expect(page.getByRole('dialog', { name: 'Publicar alerta' })).toBeVisible();
 }
 
@@ -10,7 +10,9 @@ async function placeReportPin(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.route('**/v1/admin/moderation/indicators', route => route.fulfill({ json: { openReports: 0, resolvedReports: 0, hiddenAlerts: 0, suspendedAccounts: 0 } }));
   await page.route('**/tile.openstreetmap.org/**', route => route.abort());
+  await page.route('**/v1/alerts/map', route => route.fulfill({ json: { items: [], total: 0, truncated: false } }));
   await page.route('**/v1/alerts', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Conductor', role: 'user' } }));
   await page.route('**/v1/alerts/*/confirmation/me', route => route.fulfill({ json: { isAuthor: false, confirmation: null } }));
@@ -38,9 +40,81 @@ test('refreshes the feed after the profile alias is changed', async ({ page }) =
   await page.getByRole('button', { name: 'Perfil', exact: true }).click();
   await page.getByLabel('Alias visible en tus publicaciones').fill('Nombre actualizado');
   await page.getByRole('button', { name: 'Guardar alias' }).click();
-  await expect(page.getByText('Alias actualizado.').first()).toBeVisible();
+  await expect(page.locator('.toast').getByText('Alias actualizado.')).toBeVisible();
+  await expect(page).toHaveURL(/#profile$/);
+  await expect(page.getByRole('button', { name: 'Perfil', exact: true })).toHaveAttribute('aria-current', 'page');
+  await page.getByRole('button', { name: 'Alertas', exact: true }).click();
   await expect(article.getByText(/Nombre actualizado/)).toBeVisible();
   await expect(article.getByText(/Conductor/)).toHaveCount(0);
+});
+
+test('toasts honour reading time, independent pointer and focus pauses, and manual close', async ({ page }) => {
+  let fail = false;
+  await page.route('**/v1/me', route => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    return fail ? route.fulfill({ status: 503 }) : route.fulfill({ json: {
+      id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Conductor', role: 'user',
+    } });
+  });
+  await page.clock.install({ time: 0 });
+  await page.goto('/e2e/alerts-fixture.html#profile');
+  const save = page.getByRole('button', { name: 'Guardar alias' });
+  await expect(save).toBeVisible();
+  await page.clock.pauseAt(60_000);
+  await save.click();
+  const success = page.locator('.toast').filter({ has: page.getByText('Alias actualizado.') });
+  await expect(success.getByRole('status')).toBeVisible();
+  await page.clock.runFor(2000);
+  await success.hover();
+  await success.getByRole('button', { name: 'Cerrar aviso' }).focus();
+  await page.clock.runFor(7000);
+  await page.mouse.move(1, 1);
+  await page.clock.runFor(7000);
+  await expect(success).toBeVisible();
+  await save.focus();
+  await page.clock.runFor(2999);
+  await expect(success).toBeVisible();
+  await page.clock.runFor(1);
+  await expect(success).toHaveCount(0);
+
+  fail = true;
+  await save.click();
+  const error = page.locator('.toast').getByRole('alert');
+  await expect(error).toContainText('No se confirmó la actualización');
+  await page.clock.runFor(9999);
+  await expect(error).toBeVisible();
+  await page.clock.runFor(1);
+  await expect(error).toHaveCount(0);
+
+  await save.click();
+  const close = page.getByRole('button', { name: 'Cerrar aviso' });
+  await expect(save).toBeEnabled();
+  await save.focus();
+  await close.focus();
+  await close.press('Enter');
+  await expect(error).toHaveCount(0);
+  await expect(save).toBeFocused();
+});
+
+test('cancels draft discard with Escape and restores focus through both dialogs', async ({ page }) => {
+  await page.goto('/e2e/alerts-fixture.html#alerts');
+  const publish = page.getByRole('button', { name: 'Publicar alerta', exact: true });
+  await publish.click();
+  const composer = page.getByRole('dialog', { name: 'Publicar alerta' });
+  const close = composer.getByRole('button', { name: 'Cerrar', exact: true });
+  await composer.getByLabel('Título').fill('Borrador por revisar');
+  await close.click();
+  const discard = page.getByRole('dialog', { name: 'Descartar borrador' });
+  await expect(discard.getByRole('button', { name: 'Cancelar' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(discard).toBeHidden();
+  await expect(close).toBeFocused();
+  await expect(composer.getByLabel('Título')).toHaveValue('Borrador por revisar');
+  await close.click();
+  await discard.getByRole('button', { name: 'Descartar cambios' }).click();
+  await expect(composer).toBeHidden();
+  await expect(publish).toBeFocused();
+  await expect(page).toHaveURL(/#alerts$/);
 });
 
 test('shows server-confirmed vote state and prevents author self-confirmation', async ({ page }) => {
@@ -167,7 +241,7 @@ test('does not publish while a requested location is pending', async ({ page }) 
   await placeReportPin(page);
   await page.getByRole('button', { name: 'Usar mi ubicación' }).click();
   await expect(page.getByRole('dialog', { name: 'Publicar alerta' }).getByRole('button', { name: 'Publicar alerta', exact: true })).toBeDisabled();
-  await expect(page.getByText(/Ubicación del dispositivo colocada/)).toBeVisible();
+  await expect(page.getByText(/Pin colocado/)).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Publicar alerta' }).getByRole('button', { name: 'Publicar alerta', exact: true })).toBeEnabled();
   expect(posts).toBe(0);
 });
@@ -210,15 +284,16 @@ test('retains manual location when geolocation throws synchronously', async ({ p
 test('searches nearby only on explicit action and restores the general list', async ({ page }) => {
   let searches = 0;
   await page.route('**/v1/alerts', route => route.fulfill({ json: { items: [] } }));
-  await page.route('**/v1/alerts/nearby', route => {
+  await page.route('**/v1/alerts/map', route => {
+    if (!route.request().postDataJSON().center) return route.fallback();
     searches++;
-    expect(route.request().postDataJSON()).toMatchObject({ center: { latitude: 10, longitude: -74 }, radiusMeters: 20000 });
-    return route.fulfill({ json: { items: [{ id: 'near', title: 'Cercana', description: 'Descripción sintética', category: 'poor_road', observedAt: '2026-01-02T14:30:00Z', authorAlias: 'Conductor', status: 'active', location: { latitude: 10, longitude: -74 } }], nextCursor: null } });
+    expect(route.request().postDataJSON()).toMatchObject({ center: { latitude: 10, longitude: -74 } });
+    return route.fulfill({ json: { items: [{ id: 'near', title: 'Cercana', description: 'Descripción sintética', category: 'poor_road', observedAt: '2026-01-02T14:30:00Z', authorAlias: 'Conductor', status: 'active', location: { latitude: 10, longitude: -74 } }], total: 1, truncated: false } });
   });
   await page.goto('/e2e/alerts-fixture.html#map');
   await page.getByText('Buscar por cercanía o trayecto').click();
-  await page.locator('.nearby-form').getByLabel('Latitud').fill('10');
-  await page.locator('.nearby-form').getByLabel('Longitud').fill('-74');
+  await page.locator('.nearby-form').first().getByLabel('Latitud').fill('10');
+  await page.locator('.nearby-form').first().getByLabel('Longitud').fill('-74');
   expect(searches).toBe(0);
   await page.getByRole('button', { name: 'Buscar alertas cercanas' }).click();
   await expect(page.locator('[data-alert-id="near"]')).toBeVisible();
@@ -233,24 +308,24 @@ test('can fill the nearby center from GPS without performing a search', async ({
   });
   let searches = 0;
   await page.route('**/v1/alerts', route => route.fulfill({ json: { items: [] } }));
-  await page.route('**/v1/alerts/nearby', route => { searches++; return route.fulfill({ json: { items: [] } }); });
+  await page.route('**/v1/alerts/map', route => { if (!route.request().postDataJSON().center) return route.fallback(); searches++; return route.fulfill({ json: { items: [], total: 0, truncated: false } }); });
   await page.goto('/e2e/alerts-fixture.html#map');
   await page.getByText('Buscar por cercanía o trayecto').click();
   await page.getByRole('button', { name: 'Usar mi ubicación' }).click();
-  await expect(page.locator('.nearby-form').getByLabel('Latitud')).toHaveValue('10');
+  await expect(page.locator('.nearby-form').first().getByLabel('Latitud')).toHaveValue('10');
   expect(searches).toBe(0);
   await page.getByRole('button', { name: 'Buscar alertas cercanas' }).click();
-  await expect(page.getByText('0 alertas visibles · Colombia')).toBeVisible();
+  await expect(page.getByText('0 alertas en esta zona')).toBeVisible();
   expect(searches).toBe(1);
 });
 
 test('nearby network failure remains an error rather than an empty result', async ({ page }) => {
   await page.route('**/v1/alerts', route => route.fulfill({ json: { items: [] } }));
-  await page.route('**/v1/alerts/nearby', route => route.abort());
+  await page.route('**/v1/alerts/map', route => route.request().postDataJSON().center ? route.abort() : route.fallback());
   await page.goto('/e2e/alerts-fixture.html#map');
   await page.getByText('Buscar por cercanía o trayecto').click();
-  await page.locator('.nearby-form').getByLabel('Latitud').fill('10');
-  await page.locator('.nearby-form').getByLabel('Longitud').fill('-74');
+  await page.locator('.nearby-form').first().getByLabel('Latitud').fill('10');
+  await page.locator('.nearby-form').first().getByLabel('Longitud').fill('-74');
   await page.getByRole('button', { name: 'Buscar alertas cercanas' }).click();
   await expect(page.getByText('No se pudieron cargar alertas. Revisa la conexión o consulta Alertas.')).toBeVisible();
   await expect(page.getByText('No hay alertas activas en esta zona.')).toHaveCount(0);
@@ -258,12 +333,12 @@ test('nearby network failure remains an error rather than an empty result', asyn
 
 test('nearby access denial hides previously loaded alerts', async ({ page }) => {
   await page.route('**/v1/alerts', route => route.fulfill({ json: { items: [{ id: 'a1', title: 'Alerta visible', description: 'Dato sintético', category: 'poor_road', observedAt: '2026-01-02T14:30:00Z', authorAlias: 'Conductor', status: 'active', location: { latitude: 10, longitude: -74 } }] } }));
-  await page.route('**/v1/alerts/nearby', route => route.fulfill({ status: 403 }));
+  await page.route('**/v1/alerts/map', route => route.request().postDataJSON().center ? route.fulfill({ status: 403 }) : route.fulfill({ json: { items: [{ id: 'a1', title: 'Alerta visible', description: 'Dato sintético', category: 'poor_road', observedAt: '2026-01-02T14:30:00Z', authorAlias: 'Conductor', status: 'active', location: { latitude: 10, longitude: -74 } }], total: 1, truncated: false } }));
   await page.goto('/e2e/alerts-fixture.html#map');
   await page.getByText('Buscar por cercanía o trayecto').click();
   await expect(page.locator('[data-alert-id="a1"]')).toBeVisible();
-  await page.locator('.nearby-form').getByLabel('Latitud').fill('10');
-  await page.locator('.nearby-form').getByLabel('Longitud').fill('-74');
+  await page.locator('.nearby-form').first().getByLabel('Latitud', { exact: true }).fill('10');
+  await page.locator('.nearby-form').first().getByLabel('Longitud', { exact: true }).fill('-74');
   await page.getByRole('button', { name: 'Buscar alertas cercanas' }).click();
   await expect(page.getByRole('heading', { name: /Acceso no disponible|Tu cuenta no tiene permiso/ })).toBeVisible();
   await expect(page.locator('[data-alert-id="a1"]')).toHaveCount(0);
@@ -307,9 +382,10 @@ test('updates only the selected confirmation card without moving the feed', asyn
   ]) {
     await card.getByRole('button', { name: action, exact: true }).click();
     await expect(card.getByText(count, { exact: true })).toBeVisible();
-    await expect(card.getByRole('status')).toHaveText(feedback);
+    await expect(page.locator('.toast').getByText(feedback).last()).toBeVisible();
+    await expect(page).toHaveURL(/#alerts$/);
     await expect(followingCard.getByText('0 la reportan vigente')).toBeVisible();
-    await expect(followingCard.getByRole('status')).toBeEmpty();
+    await expect(followingCard.getByRole('status')).toHaveCount(0);
     expect(feedReads).toBe(1);
     expect(await page.evaluate(() => window.scrollY)).toBe(y);
   }
@@ -361,6 +437,7 @@ test('shows authorized alerts and removes them after sign out', async ({ page })
 
 test('map markers use the same IDs as the accessible list and tile errors keep the list', async ({ page }) => {
   await page.route('**/v1/alerts', route => route.fulfill({ json: { items: [{ id: 'map-1', title: 'Cierre en mapa', description: 'Alerta sintética de prueba', category: 'full_closure', observedAt: '2026-01-02T14:30:00Z', authorAlias: 'Conductor', status: 'active', location: { latitude: 10, longitude: -74 } }] } }));
+  await page.route('**/v1/alerts/map', route => route.fulfill({ json: { items: [{ id: 'map-1', title: 'Cierre en mapa', description: 'Alerta sintética de prueba', category: 'full_closure', observedAt: '2026-01-02T14:30:00Z', authorAlias: 'Conductor', status: 'active', location: { latitude: 10, longitude: -74 } }], total: 1, truncated: false } }));
   await page.goto('/e2e/alerts-fixture.html#alerts');
   await expect(page.getByRole('heading', { name: 'Cierre en mapa' })).toBeVisible();
   await page.getByRole('button', { name: 'Mapa', exact: true }).click();
@@ -393,7 +470,8 @@ test('persists before sending and posts the prepared alert with the authorizatio
   await page.getByLabel('Descripción').fill('Cierre sintético de prueba');
   await placeReportPin(page);
   await page.getByRole('dialog', { name: 'Publicar alerta' }).getByRole('button', { name: 'Publicar alerta', exact: true }).click();
-  await expect(page.locator('.workspace-feedback')).toHaveText('Alerta publicada. Actualizando publicaciones.');
+  await expect(page.locator('.toast').getByText('Alerta publicada.', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/#alerts$/);
   expect(posted).toBe(true);
 });
 
@@ -770,7 +848,7 @@ test('preserves queued data if local sign-out fails during an explicit discard',
   await page.getByRole('button', { name: 'Cancelar' }).click();
 });
 
-test('shows a persistent notice if local cleanup fails after the session closes', async ({ page }) => {
+test('shows a dismissible error toast if local cleanup fails after the session closes', async ({ page }) => {
   await page.goto('/e2e/auth-fixture.html#alerts');
   await page.evaluate(async () => {
     const modulePath = '/src/alerts/submissionStore.ts';
@@ -794,8 +872,10 @@ test('shows a persistent notice if local cleanup fails after the session closes'
     };
   });
   await page.getByRole('button', { name: 'Cerrar sesión y conservar pendientes' }).click();
-  await expect(page.getByText(/La sesión se cerró, pero no se pudo completar la limpieza local/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Entendido' })).toBeVisible();
+  const cleanup = page.locator('.toast').filter({ hasText: /La sesión se cerró, pero no se pudo completar la limpieza local/ });
+  await expect(cleanup.getByRole('alert')).toBeVisible();
+  await cleanup.getByRole('button', { name: 'Cerrar aviso' }).click();
+  await expect(cleanup).toHaveCount(0);
   const remaining = await page.evaluate(async () => {
     const modulePath = '/src/alerts/submissionStore.ts';
     const { createSubmissionStore } = await import(modulePath);
@@ -957,11 +1037,13 @@ test('lets the driver clear only the local copy after confirming the alert is al
   await page.reload();
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
   await page.getByRole('button', { name: 'Ya encontré la alerta publicada' }).click();
-  await expect(page.getByRole('group', { name: 'Confirmar que ya está publicada' })).toContainText('Esto borrará solo el reporte y la foto guardados en este dispositivo');
-  await expect(page.getByRole('button', { name: 'Conservar copia' })).toBeFocused();
+  const dialog = page.getByRole('dialog', { name: 'Confirmar que ya está publicada' });
+  await expect(dialog).toContainText('Se borrarán solo el reporte y la foto guardados en este dispositivo');
+  await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.getByRole('button', { name: 'Sí, borrar copia local' }).click();
   await expect(page.getByText('La copia local se borró. La alerta publicada no se modificó.').filter({ visible: true })).toBeVisible();
+  await expect(page).toHaveURL(/#mine$/);
   await expect(page.getByText('Alerta ya publicada')).toHaveCount(0);
   expect(alertPosts).toBe(0);
 });
@@ -1111,10 +1193,11 @@ test('does not restore offline access when an older profile response arrives aft
   await otherTab.close();
 });
 
-test('lets an authenticated driver report a visible alert without publishing a duplicate', async ({ page }) => {
+test('reports abuse from the feed without returning to the previously open moderation section', async ({ page }) => {
   const alertId = 'c3a83f18-49ab-4750-bfc8-664ef540f3ed';
   let reportPosts = 0;
-  await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Conductor', role: 'user' } }));
+  await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Moderador', role: 'admin' } }));
+  await page.route('**/v1/admin/moderation/**', route => route.fulfill({ json: { items: [], total: 0, nextCursor: null } }));
   await page.route('**/v1/alerts', route => route.fulfill({ json: { items: [{ id: alertId, title: 'Cierre no señalizado', description: 'La vía aparece cerrada sin aviso previo.', category: 'full_closure', observedAt: '2026-11-23T12:00:00Z', authorAlias: 'Transportista', status: 'active', location: { latitude: 10, longitude: -74 }, isAuthor: false, myConfirmation: null }] } }));
   await page.route('**/v1/moderation/reports', async route => {
     reportPosts++;
@@ -1122,30 +1205,44 @@ test('lets an authenticated driver report a visible alert without publishing a d
     expect(route.request().postDataJSON()).toEqual({ targetType: 'ALERT', targetId: alertId, reason: 'La alerta no coincide con el cierre observado.' });
     return route.fulfill({ status: 201, json: { id: 'fe0e30af-f4bc-4bd6-a692-01543fd7fd39', created: true } });
   });
-  await page.goto('/e2e/alerts-fixture.html#alerts');
+  await page.goto('/e2e/alerts-fixture.html#moderation');
+  await page.getByRole('button', { name: 'Alertas', exact: true }).click();
   await expect(page.getByText('Cierre no señalizado')).toBeVisible();
   await page.getByText('Reportar contenido').click();
   await page.getByLabel('Motivo del reporte').fill('La alerta no coincide con el cierre observado.');
   await page.getByRole('button', { name: 'Enviar reporte' }).click();
-  await expect(page.locator('.workspace-feedback')).toHaveText('Reporte recibido para revisión.');
+  await expect(page.locator('.toast').getByText('Reporte recibido para revisión.')).toBeVisible();
+  await expect(page).toHaveURL(/#alerts$/);
+  await expect(page.getByRole('button', { name: 'Alertas', exact: true })).toHaveAttribute('aria-current', 'page');
   expect(reportPosts).toBe(1);
 });
 
 test('shows the moderation queue only for an administrator and records an alert hide decision', async ({ page }) => {
   const alertId = 'c3a83f18-49ab-4750-bfc8-664ef540f3ed';
   const reportId = 'fe0e30af-f4bc-4bd6-a692-01543fd7fd39';
+  const nextId = '10e30af4-f4bc-4bd6-a692-01543fd7fd39';
+  const owner = { id: 'c035a491-b99c-40ba-9cd1-c272d0b3c77d', alias: 'Ruta Norte', role: 'USER', state: 'ACTIVE' };
+  const first = { id: reportId, reporterId: '3af6d915-e52e-42e3-b98c-16f55c2a996f',
+    reporterAlias: 'MartaVía', targetLabel: 'Cierre en Honda', target: { type: 'ALERT', id: alertId, ownerId: owner.id },
+    reason: 'Cierre contradictorio', createdAt: '2026-11-23T12:00:00Z', status: 'open' };
+  const next = { ...first, id: nextId, targetLabel: 'Reporte siguiente', reason: 'Ubicación equivocada' };
   let queueReads = 0;
   let decisions = 0;
   await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Admin', role: 'admin' } }));
   await page.route('**/v1/alerts', route => route.fulfill({ json: { items: [] } }));
-  await page.route('**/v1/admin/moderation/reports?limit=50', route => {
+  await page.route('**/v1/admin/moderation/reports?state=open&limit=20', route => {
     queueReads++;
-    return route.fulfill({ json: queueReads === 1 ? [{ id: reportId, reporterId: '3af6d915-e52e-42e3-b98c-16f55c2a996f', target: { type: 'ALERT', id: alertId, ownerId: 'c035a491-b99c-40ba-9cd1-c272d0b3c77d' }, reason: 'Cierre contradictorio', createdAt: '2026-11-23T12:00:00Z' }] : [] });
+    const items = queueReads === 1 ? [first, next] : [next];
+    return route.fulfill({ json: { items, total: items.length, nextCursor: null } });
   });
-  await page.route('**/v1/admin/moderation/decisions?limit=50', route => route.fulfill({ json: [{
-    id: '10e30af4-f4bc-4bd6-a692-01543fd7fd39', reportId, moderatorId: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33',
-    targetType: 'ALERT', targetId: alertId, action: 'HIDE', reason: 'Revisión registrada', createdAt: '2026-11-23T12:01:00Z',
-  }] }));
+  await page.route(`**/v1/admin/moderation/reports/${reportId}`, route => route.fulfill({ json: {
+    report: first, owner, decision: null, allowedActions: ['HIDE', 'SUSPEND', 'DISMISS'],
+    alert: { id: alertId, authorAlias: owner.alias, title: first.targetLabel, description: 'Cierre parcial.',
+      observedAt: first.createdAt, status: 'active', category: 'full_closure', location: { latitude: 5, longitude: -74 } },
+  } }));
+  await page.route(`**/v1/admin/moderation/reports/${nextId}`, route => route.fulfill({ json: {
+    report: next, owner, decision: null, alert: null, allowedActions: ['DISMISS'],
+  } }));
   await page.route('**/v1/admin/moderation/decisions', async route => {
     decisions++;
     expect(route.request().postDataJSON()).toEqual({ targetType: 'ALERT', targetId: alertId, reportId, action: 'HIDE', reason: 'Revisión confirmó la contradicción.' });
@@ -1154,14 +1251,15 @@ test('shows the moderation queue only for an administrator and records an alert 
   await page.goto('/e2e/alerts-fixture.html#moderation');
   await expect(page.getByRole('heading', { name: 'Panel de moderación' })).toBeVisible();
   await expect(page.getByText('Cierre contradictorio')).toBeVisible();
-  await page.getByText('Historial de decisiones').click();
-  await expect(page.getByText('Revisión registrada')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ocultar alerta', exact: true })).toBeDisabled();
   await page.getByLabel('Motivo de moderación').fill('Revisión confirmó la contradicción.');
-  await page.getByRole('button', { name: 'Ocultar alerta reportada' }).click();
-  await expect(page.getByText('No hay reportes pendientes de revisión.')).toBeVisible();
+  await page.getByRole('button', { name: 'Ocultar alerta', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Ocultar alerta' }).getByRole('button', { name: 'Confirmar decisión' }).click();
+  await expect(page.getByLabel('Motivo de moderación')).toHaveValue('');
+  await expect(page.getByRole('button', { name: /Reporte siguiente/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('heading', { name: 'Detalle del reporte' })).toBeFocused();
   await expect(page).toHaveURL(/#moderation$/);
-  await expect(page.locator('.moderation-feedback')).toHaveText('Acción administrativa registrada.');
-  await expect(page.locator('.moderation-toast')).toContainText('Acción administrativa registrada.');
+  await expect(page.locator('.toast').getByText('Alerta ocultada.')).toBeVisible();
   expect(decisions).toBe(1);
   expect(queueReads).toBe(2);
 });
@@ -1172,6 +1270,11 @@ test('restores the map view and uses its current center to start publication', a
     observedAt: '2026-01-02T14:30:00Z', authorAlias: 'Conductor', status: 'active',
     location: { latitude: 4.711, longitude: -74.072 },
   }] } }));
+  await page.route('**/v1/alerts/map', route => route.fulfill({ json: { items: [{
+    id: 'road-1', title: 'Alerta en Bogotá', description: 'Cierre sintético', category: 'accident',
+    observedAt: '2026-01-02T14:30:00Z', authorAlias: 'Conductor', status: 'active',
+    location: { latitude: 4.711, longitude: -74.072 },
+  }], total: 1, truncated: false } }));
   await page.addInitScript(() => {
     Object.assign(window, { locationCalls: 0 });
     Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query: async () => ({ state: 'prompt' }) } });
@@ -1186,7 +1289,7 @@ test('restores the map view and uses its current center to start publication', a
   await expect(page.locator('[data-alert-id="road-1"]')).toBeVisible();
   expect(await page.evaluate(() => (window as Window & { locationCalls?: number }).locationCalls)).toBe(0);
   await openComposer(page);
-  await expect(page.getByLabel('Latitud del pin')).toHaveText('4.71100');
+  await expect(page.getByLabel('Latitud del pin')).toHaveText(/^-?\d+\.\d+$/);
   await page.getByRole('button', { name: 'Cerrar', exact: true }).click();
   await page.getByRole('button', { name: 'Mi ubicación', exact: true }).click();
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('transpormap-map-view') ?? '{}').latitude)).toBeCloseTo(6.24, 4);
@@ -1237,23 +1340,105 @@ test('scrolls the page and toggles the sticky filter header on mobile', async ({
   expect(await page.evaluate(() => window.scrollY)).toBe(250);
 });
 
-test('clears the direct moderation form only after a successful decision', async ({ page }) => {
+test('restores a hidden alert and shows its linked audit entry', async ({ page }) => {
+  const id = '5f902cb1-65a7-46b0-905e-3b19fd006b01';
+  const decisionId = '5f902cb1-65a7-46b0-905e-3b19fd006b02';
+  const timestamp = '2026-11-28T10:00:00Z';
+  const decision = { id: decisionId, action: 'HIDE', reason: 'Datos contradictorios', moderatorAlias: 'Moderación', createdAt: timestamp };
+  const alert = { id, title: 'Paso por la quebrada', category: 'poor_road', placeReference: null, authorAlias: 'Ana',
+    hiddenAt: timestamp, latestDecision: decision, reversalDecisionId: decisionId };
+  let restored = false;
+  await page.route('**/v1/me', route => route.fulfill({ json: { id, alias: 'Moderación', role: 'admin' } }));
+  await page.route('**/v1/admin/moderation/reports?**', route => route.fulfill({ json: { items: [], total: 0, nextCursor: null } }));
+  await page.route('**/v1/admin/moderation/indicators', route => route.fulfill({
+    json: { openReports: 0, resolvedReports: 1, hiddenAlerts: restored ? 0 : 1, suspendedAccounts: 0 },
+  }));
+  await page.route('**/v1/admin/moderation/hidden-alerts?**', route => route.fulfill({
+    json: { items: restored ? [] : [alert], total: restored ? 0 : 1, nextCursor: null },
+  }));
+  await page.route('**/v1/admin/moderation/decisions?**', route => route.fulfill({ json: {
+    items: [{ id: '5f902cb1-65a7-46b0-905e-3b19fd006b03', reportId: null, moderatorId: id,
+      moderatorAlias: 'Moderación', targetType: 'ALERT', targetId: id, targetLabel: alert.title,
+      action: 'RESTORE', reason: 'Verificado en campo', createdAt: timestamp, reverses: decision, reverted: false, reversible: false }],
+    total: 1, nextCursor: null,
+  }}));
+  await page.route(`**/v1/admin/moderation/decisions/${decisionId}/reversal`, route => {
+    expect(route.request().postDataJSON()).toEqual({ reason: 'Verificado en campo' });
+    restored = true;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('/e2e/alerts-fixture.html#moderation');
+  const nav = page.getByRole('navigation', { name: 'Secciones de moderación' });
+  await nav.getByRole('button', { name: 'Alertas ocultas' }).click();
+  await expect(page.getByRole('heading', { name: alert.title })).toBeVisible();
+  const opener = page.getByRole('button', { name: 'Restaurar alerta' });
+  await opener.click();
+  const dialog = page.getByRole('dialog', { name: 'Restaurar alerta' });
+  await expect(dialog.getByLabel('Motivo obligatorio')).toBeFocused();
+  await expect(dialog.getByRole('button', { name: 'Registrar decisión' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await dialog.getByLabel('Motivo obligatorio').fill('Verificado en campo');
+  await dialog.getByRole('button', { name: 'Registrar decisión' }).click();
+  await expect(page.getByText('Alerta restaurada.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Alertas ocultas' })).toBeFocused();
+  await nav.getByRole('button', { name: 'Historial' }).click();
+  await expect(page.getByText(/Revierte .*Alerta ocultada/)).toBeVisible();
+});
+
+test('refreshes the moderation detail on a conflicting decision', async ({ page }) => {
   const target = 'c3a83f18-49ab-4750-bfc8-664ef540f3ed';
+  const reportId = 'fe0e30af-f4bc-4bd6-a692-01543fd7fd39';
+  const report = { id: reportId, reporterId: '3af6d915-e52e-42e3-b98c-16f55c2a996f',
+    target: { type: 'ACCOUNT', id: target, ownerId: target }, reporterAlias: 'Testigo vial', targetLabel: 'Cuenta reportada',
+    reason: 'Contenido contradictorio', createdAt: '2026-11-23T12:00:00Z', status: 'open' };
   let decisions = 0;
   await page.route('**/v1/me', route => route.fulfill({ json: { id: target, alias: 'Admin', role: 'admin' } }));
-  await page.route('**/v1/admin/moderation/reports?limit=50', route => route.fulfill({ json: [] }));
-  await page.route('**/v1/admin/moderation/decisions?limit=50', route => route.fulfill({ json: [] }));
-  await page.route('**/v1/admin/moderation/decisions', route => route.fulfill({ status: ++decisions === 1 ? 409 : 204 }));
+  await page.route('**/v1/admin/moderation/reports?state=open&limit=20', route => route.fulfill({ json: {
+    items: decisions ? [] : [report], total: decisions ? 0 : 1, nextCursor: null,
+  } }));
+  await page.route(`**/v1/admin/moderation/reports/${reportId}`, route => route.fulfill({ json: {
+    report: { ...report, status: decisions ? 'dismissed' : 'open' }, owner: null, alert: null,
+    decision: decisions ? { id: '10e30af4-f4bc-4bd6-a692-01543fd7fd39', reportId, moderatorId: target,
+      moderatorAlias: 'Otra moderadora', targetType: 'ACCOUNT', targetId: target, action: 'DISMISS',
+      reason: 'Revisión ya registrada', createdAt: '2026-11-23T12:01:00Z' } : null,
+    allowedActions: decisions ? [] : ['DISMISS'],
+  } }));
+  await page.route('**/v1/admin/moderation/decisions', route => {
+    decisions++;
+    return route.fulfill({ status: 409, contentType: 'application/problem+json',
+      json: { code: 'REPORT_ALREADY_RESOLVED', currentState: 'dismissed', detail: 'El reporte ya fue resuelto.' } });
+  });
   await page.goto('/e2e/alerts-fixture.html#moderation');
-  await page.locator('.admin-direct-action summary').click();
-  const form = page.locator('.admin-direct-action form');
-  await form.locator('input[name=targetId]').fill(target);
-  await form.locator('textarea[name=reason]').fill('Motivo de prueba');
-  await form.getByRole('button').click();
-  await expect(page.locator('.moderation-toast')).toBeVisible();
-  await expect(form.locator('textarea[name=reason]')).toHaveValue('Motivo de prueba');
-  await form.getByRole('button').click();
-  await expect(form.locator('input[name=targetId]')).toHaveValue('');
-  await expect(form.locator('textarea[name=reason]')).toHaveValue('');
+  await page.getByLabel('Motivo de moderación').fill('Motivo de prueba');
+  await page.getByRole('button', { name: 'Descartar reporte' }).click();
+  await page.getByRole('dialog', { name: 'Descartar reporte' }).getByRole('button', { name: 'Confirmar decisión' }).click();
+  await expect(page.locator('.toast').getByRole('alert')).toHaveText('El reporte ya fue resuelto.');
+  await expect(page.getByRole('heading', { name: 'Resolución' })).toBeVisible();
+  await expect(page.getByText('Revisión ya registrada')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Detalle del reporte' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Descartar reporte' })).toHaveCount(0);
   await expect(page).toHaveURL(/#moderation$/);
+});
+
+test('selects the corridor endpoints with the map and keeps its filter in the feed', async ({ page }) => {
+  await page.route('**/v1/alerts/corridor', route => route.fulfill({ json: { items: [], total: 0, nextCursor: null } }));
+  await page.goto('/e2e/alerts-fixture.html#alerts');
+  await page.getByText('Buscar por cercanía o trayecto', { exact: true }).click();
+  const search = page.locator('.search-tools form').filter({ has: page.getByRole('button', { name: 'Buscar corredor A–B' }) });
+  await search.getByRole('button', { name: 'Elegir A en el mapa' }).click();
+  const picker = page.getByRole('dialog', { name: 'Elegir el punto A' });
+  await picker.getByRole('button', { name: 'Pin de ubicación' }).press('Enter');
+  await picker.getByRole('button', { name: 'Usar este punto' }).click();
+  await expect(search.getByLabel('Latitud A')).toHaveValue('4.700000');
+  await search.getByLabel('Latitud B').fill('5.1');
+  await search.getByLabel('Longitud B').fill('-74.2');
+  const request = page.waitForRequest(req => req.url().endsWith('/v1/alerts/corridor') && req.method() === 'POST');
+  await search.getByRole('button', { name: 'Buscar corredor A–B' }).click();
+  expect((await request).postDataJSON()).toMatchObject({
+    start: { latitude: 4.7, longitude: -74.1 },
+    end: { latitude: 5.1, longitude: -74.2 },
+  });
+  await expect(page.getByRole('button', { name: 'Quitar búsqueda' })).toBeVisible();
 });

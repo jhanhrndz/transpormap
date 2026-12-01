@@ -1,0 +1,13 @@
+.server-wake {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-height: 100dvh;
+  padding: 1.5rem;
+  color: var(--cabina-ink);
+  background: var(--cabina-ground);
+  text-align: center;
+}
+.server-wake h1 { font-size: clamp(1.75rem, 5vw, 2.5rem); margin-block: 1rem .5rem; }
+.server-wake p { max-width: 36ch; margin: 0; color: var(--cabina-muted); }
+.server-wake button { width: auto; margin-top: 1rem; }

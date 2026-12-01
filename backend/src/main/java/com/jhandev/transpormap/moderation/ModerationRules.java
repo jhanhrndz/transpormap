@@ -8,7 +8,19 @@ import java.util.UUID;
 /** Pure moderation policy. Persistence and caller authorization remain service responsibilities. */
 public final class ModerationRules {
     public enum TargetType { ALERT, ACCOUNT }
-    public enum Action { HIDE, RESTORE, SUSPEND, REACTIVATE }
+    public enum Action {
+        HIDE, RESTORE, SUSPEND, REACTIVATE, DISMISS;
+
+        public Action inverse() {
+            return switch (this) {
+                case HIDE -> RESTORE;
+                case RESTORE -> HIDE;
+                case SUSPEND -> REACTIVATE;
+                case REACTIVATE -> SUSPEND;
+                case DISMISS -> null;
+            };
+        }
+    }
 
     public record Target(TargetType type, UUID id, UUID ownerId) {
         public Target {
@@ -74,7 +86,7 @@ public final class ModerationRules {
         return new AbuseReport(reporterId, target, reason, now);
     }
 
-    static Decision decide(UUID moderatorId, String persistedRole, Target target,
+    public static Decision decide(UUID moderatorId, String persistedRole, Target target,
             Action action, String reason, Instant now) {
         Objects.requireNonNull(moderatorId, "moderatorId");
         if (!"ADMIN".equals(persistedRole == null ? null : persistedRole.trim().toUpperCase(Locale.ROOT))) {
@@ -84,7 +96,7 @@ public final class ModerationRules {
         Objects.requireNonNull(action, "action");
         Objects.requireNonNull(now, "now");
         boolean alertAction = action == Action.HIDE || action == Action.RESTORE;
-        if (alertAction != (target.type() == TargetType.ALERT)) {
+        if (action != Action.DISMISS && alertAction != (target.type() == TargetType.ALERT)) {
             throw new IllegalArgumentException("La acción no corresponde al tipo de objetivo.");
         }
         return new Decision(moderatorId, target, action, reason, now);

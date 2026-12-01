@@ -13,4 +13,10 @@ class NearbyAlertConfiguration {
     @Bean NearbyAlertService nearbyAlertService(AlertRepository alerts, AccountRepository accounts) {
         return new NearbyAlertService(accounts, alerts, Clock.systemUTC());
     }
+    @Bean MapAlertService mapAlertService(AlertRepository alerts, AccountRepository accounts) {
+        return new MapAlertService(accounts,alerts,Clock.systemUTC());
+    }
+    @Bean CorridorAlertService corridorAlertService(AlertRepository alerts, AccountRepository accounts) {
+        return new CorridorAlertService(accounts,alerts,Clock.systemUTC());
+    }
 }

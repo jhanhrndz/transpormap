@@ -158,6 +158,17 @@ class LocalAuthSecurityIT {
     }
 
     @Test
+    void anonymousSessionChecksNeverConsumeTheRefreshLimit() throws Exception {
+        for (int index = 0; index < 30; index++) {
+            mvc.perform(protectedPost(REFRESH))
+                    .andExpect(status().isUnauthorized());
+        }
+        MockCookie cookie = refreshCookie(login(DRIVER, DEMO_PASSWORD));
+        mvc.perform(protectedPost(REFRESH).cookie(cookie))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void loginReturnsTheSameResponseForUnknownEmailAndWrongPassword() throws Exception {
         var unknown = mvc.perform(loginRequest("absent@demo.invalid", "not-the-password"))
                 .andExpect(status().isUnauthorized()).andReturn().getResponse();
@@ -241,6 +252,99 @@ class LocalAuthSecurityIT {
         MvcResult renewed = mvc.perform(protectedPost(REFRESH).cookie(refreshCookie(registered)))
                 .andExpect(status().isOk()).andReturn();
         mvc.perform(get(MODERATION).header(HttpHeaders.AUTHORIZATION, bearer(renewed))).andExpect(status().isOk());
+    }
+
+    @Test
+    void suspendingAnAccountRevokesEveryRefreshFamilyAndRejectsLogin() throws Exception {
+        String email = "suspended-" + UUID.randomUUID() + "@demo.invalid";
+        MvcResult first = register(email);
+        MvcResult second = login(email, DEMO_PASSWORD);
+        String access = bearer(first);
+        MvcResult profile = mvc.perform(get("/v1/me").header(HttpHeaders.AUTHORIZATION, access))
+                .andExpect(status().isOk()).andReturn();
+        String accountId = JsonPath.read(profile.getResponse().getContentAsString(), "$.id");
+        String moderator = bearer(login("moderador@demo.invalid", DEMO_PASSWORD));
+
+        decide(moderator, "ACCOUNT", accountId, "SUSPEND");
+        mvc.perform(loginRequest(email, DEMO_PASSWORD)).andExpect(status().isUnauthorized());
+        mvc.perform(protectedPost(REFRESH).cookie(refreshCookie(first))).andExpect(status().isUnauthorized());
+        mvc.perform(protectedPost(REFRESH).cookie(refreshCookie(second))).andExpect(status().isUnauthorized());
+
+        decide(moderator, "ACCOUNT", accountId, "REACTIVATE");
+        mvc.perform(protectedPost(REFRESH).cookie(refreshCookie(first))).andExpect(status().isUnauthorized());
+        mvc.perform(protectedPost(REFRESH).cookie(refreshCookie(second))).andExpect(status().isUnauthorized());
+        login(email, DEMO_PASSWORD);
+    }
+
+    @Test
+    void suspensionSerializesWithLoginAndRotation() throws Exception {
+        String email = "race-" + UUID.randomUUID() + "@demo.invalid";
+        MvcResult registered = register(email);
+        String moderator = bearer(login("moderador@demo.invalid", DEMO_PASSWORD));
+        MvcResult profile = mvc.perform(get("/v1/me").header(HttpHeaders.AUTHORIZATION, bearer(registered)))
+                .andExpect(status().isOk()).andReturn();
+        UUID target = UUID.fromString(JsonPath.read(profile.getResponse().getContentAsString(), "$.id"));
+        var login = loginRequest(email, DEMO_PASSWORD);
+        var rotation = protectedPost(REFRESH).cookie(refreshCookie(registered));
+        var start = new CyclicBarrier(3);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<Callable<Integer>> requests = List.of(
+                    () -> { start.await(5, TimeUnit.SECONDS); return mvc.perform(login).andReturn().getResponse().getStatus(); },
+                    () -> { start.await(5, TimeUnit.SECONDS); return mvc.perform(rotation).andReturn().getResponse().getStatus(); },
+                    () -> { start.await(5, TimeUnit.SECONDS); decide(moderator, "ACCOUNT", target.toString(), "SUSPEND"); return 204; });
+            var replies = executor.invokeAll(requests, 20, TimeUnit.SECONDS);
+            assertThat(replies.get(0).get()).isIn(200, 401);
+            assertThat(replies.get(1).get()).isIn(200, 401);
+            assertThat(replies.get(2).get()).isEqualTo(204);
+        }
+        try (var connection = DriverManager.getConnection(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
+             var query = connection.prepareStatement("""
+                     SELECT count(*) FROM transpormap_private.tm_refresh_session
+                     WHERE account_id = ? AND revoked_at IS NULL
+                     """)) {
+            query.setObject(1, target);
+            try (var rows = query.executeQuery()) {
+                assertThat(rows.next()).isTrue();
+                assertThat(rows.getInt(1)).isZero();
+            }
+        }
+    }
+
+    @Test
+    void hiddenAlertAndEvidenceAreVisibleOnlyToModerators() throws Exception {
+        String alertId = "22000000-0000-4000-8000-000000000001";
+        String driver = bearer(login(DRIVER, DEMO_PASSWORD));
+        String moderator = bearer(login("moderador@demo.invalid", DEMO_PASSWORD));
+        String alert = "/v1/alerts/" + alertId;
+        decide(moderator, "ALERT", alertId, "HIDE");
+        try {
+            mvc.perform(get(alert).header(HttpHeaders.AUTHORIZATION, driver)).andExpect(status().isNotFound());
+            mvc.perform(get(alert + "/photo").header(HttpHeaders.AUTHORIZATION, driver)).andExpect(status().isNotFound());
+            mvc.perform(get(alert).header(HttpHeaders.AUTHORIZATION, moderator))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.hidden").value(true));
+            mvc.perform(get(alert + "/photo").header(HttpHeaders.AUTHORIZATION, moderator)).andExpect(status().isOk());
+
+            for (String access : List.of(driver, moderator)) {
+                MvcResult result = mvc.perform(post("/v1/alerts/map").header(HttpHeaders.AUTHORIZATION, access)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                        {"bounds":{"south":-6,"west":-82,"north":15,"east":-64}}
+                                        """))
+                        .andExpect(status().isOk()).andReturn();
+                List<String> ids = JsonPath.read(result.getResponse().getContentAsString(), "$.items[*].id");
+                assertThat(ids.contains(alertId)).isEqualTo(access.equals(moderator));
+            }
+        } finally {
+            decide(moderator, "ALERT", alertId, "RESTORE");
+        }
+    }
+
+    private void decide(String moderator, String type, String target, String action) throws Exception {
+        mvc.perform(post("/v1/admin/moderation/decisions").header(HttpHeaders.AUTHORIZATION, moderator)
+                        .contentType(MediaType.APPLICATION_JSON).content("""
+                                {"targetType":"%s","targetId":"%s","action":"%s","reason":"Prueba de moderación"}
+                                """.formatted(type, target, action)))
+                .andExpect(status().isNoContent());
     }
 
     @Test

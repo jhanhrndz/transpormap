@@ -5,6 +5,7 @@ import java.util.Optional;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Repository
@@ -57,6 +58,18 @@ class JpaAccountRepository implements AccountRepository {
         entityManager.persist(new LocalCredentialEntity(id, normalizedEmail, passwordHash));
         entityManager.flush();
         return account.view();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<ModerationAccount> lockForModeration(UUID id) {
+        return rows.findForModeration(id).map(AccountEntity::moderationView);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void setSuspended(UUID id, boolean suspended) {
+        rows.getReferenceById(id).setSuspended(suspended);
     }
 
     private static boolean validIdentity(String issuer, String subject) {

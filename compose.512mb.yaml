@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgis/postgis@sha256:b2379049e1d7623127ec61ba802a44706109bf91c23ec76b8f323888fd037ed9
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-transpormap}
+      POSTGRES_USER: ${POSTGRES_USER:-transpormap}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  backend:
+    image: transpormap-local-512-check
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/v1/health"]
+      interval: 3s
+      timeout: 3s
+      retries: 35
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TRANSPORMAP_DB_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-transpormap}?sslmode=disable
+      TRANSPORMAP_DB_USER: ${POSTGRES_USER:-transpormap}
+      TRANSPORMAP_DB_PASSWORD: ${POSTGRES_PASSWORD:?missing}
+      TRANSPORMAP_DB_COMPOSE_NETWORK: "true"
+      TRANSPORMAP_SEED_ENABLED: "true"
+      TRANSPORMAP_API_ENABLED: "true"
+      TRANSPORMAP_AUTH_LOCAL_ENABLED: "true"
+      TRANSPORMAP_AUTH_ACTIVE_KID: "${TRANSPORMAP_AUTH_ACTIVE_KID:-local-1}"
+      TRANSPORMAP_AUTH_SIGNING_JWK: "${TRANSPORMAP_AUTH_SIGNING_JWK:?missing}"
+      TRANSPORMAP_AUTH_VERIFICATION_JWKS: "${TRANSPORMAP_AUTH_VERIFICATION_JWKS:-}"
+      TRANSPORMAP_AUTH_COOKIE_SECURE: "true"
+    ports:
+      - "127.0.0.1:18080:8080"

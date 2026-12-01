@@ -66,14 +66,7 @@
   padding-block: clamp(var(--cabina-space-4), 5vw, 3rem);
 }
 
-.cabina-access-form,
-.cabina-access-notice { width: min(100%, 30rem); }
-
-.cabina-access-notice {
-  display: grid;
-  gap: var(--cabina-space-2);
-  margin-block-end: var(--cabina-space-3);
-}
+.cabina-access-form { width: min(100%, 30rem); }
 
 .cabina-access-form h1 {
   margin: 0 0 var(--cabina-space-2);

@@ -11,5 +11,8 @@ interface RefreshTokenRepository extends JpaRepository<RefreshToken, UUID> {
     @Query("select token.session.id from RefreshToken token where token.tokenHash = :hash")
     Optional<UUID> findSessionId(@Param("hash") String hash);
 
+    @Query("select token.session.accountId from RefreshToken token where token.tokenHash = :hash")
+    Optional<UUID> findAccountId(@Param("hash") String hash);
+
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 }

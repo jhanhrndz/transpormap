@@ -23,12 +23,16 @@ public class AlertController {
 
     @GetMapping
     public AlertApplicationService.Page list(@AuthenticationPrincipal Jwt jwt,@RequestParam Map<String,String> params) throws SQLException {
-        if (params.keySet().stream().anyMatch(k -> !k.equals("limit") && !k.equals("cursor") && !k.equals("category") && !k.equals("severity"))) throw new IllegalArgumentException("Filtro no disponible");
+        if (!java.util.Set.of("limit","cursor","category","severity","status").containsAll(params.keySet())) {
+            throw new IllegalArgumentException("Filtro no disponible");
+        }
         int limit;
         try { limit=Integer.parseInt(params.getOrDefault("limit","20")); }
         catch (NumberFormatException e) { throw new IllegalArgumentException("Límite inválido"); }
-        if (!params.containsKey("category") && !params.containsKey("severity")) return service.list(jwt,limit,params.get("cursor"));
-        return service.list(jwt,limit,params.get("cursor"),params.get("category"),params.get("severity"));
+        if (!params.containsKey("category") && !params.containsKey("severity") && !params.containsKey("status")) {
+            return service.list(jwt,limit,params.get("cursor"));
+        }
+        return service.list(jwt,limit,params.get("cursor"),params.get("category"),params.get("severity"),params.get("status"));
     }
     @GetMapping("/{id}")
     public AlertApplicationService.View find(@AuthenticationPrincipal Jwt jwt,@PathVariable UUID id) throws SQLException {

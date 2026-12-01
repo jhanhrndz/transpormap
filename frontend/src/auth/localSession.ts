@@ -1,6 +1,6 @@
 import type { AuthSession, SessionSource } from './session';
 
-export type AuthStatus = 'loading' | 'ready' | 'unavailable' | 'limited' | 'forbidden';
+export type AuthStatus = 'loading' | 'ready' | 'expired' | 'unavailable' | 'limited' | 'forbidden';
 type Operation = 'login' | 'register' | 'refresh' | 'logout';
 const issuer = 'urn:transpormap:local';
 
@@ -31,11 +31,15 @@ export function authErrorMessage(error: unknown): string {
   return 'El servidor no está disponible. Revisa tu conexión e inténtalo de nuevo.';
 }
 
-function subjectIn(token: string): string | null {
+function claimsIn(token: string): { subject: string; expiresAt: number | null } | null {
   try {
     const payload = token.split('.')[1].replaceAll('-', '+').replaceAll('_', '/');
-    const claims = JSON.parse(atob(payload)) as { iss?: string; sub?: string };
-    return claims.iss === issuer && typeof claims.sub === 'string' && claims.sub ? claims.sub : null;
+    const claims = JSON.parse(atob(payload)) as { iss?: string; sub?: string; exp?: number };
+    if (claims.iss !== issuer || typeof claims.sub !== 'string' || !claims.sub) return null;
+    return {
+      subject: claims.sub,
+      expiresAt: typeof claims.exp === 'number' && Number.isFinite(claims.exp) ? claims.exp * 1000 : null,
+    };
   } catch { return null; }
 }
 
@@ -65,10 +69,10 @@ export function createLocalSession(transport: typeof fetch = fetch, browser?: Wi
   }
 
   if (channel) channel.onmessage = ({ data }) => {
-    if (data === 'session-closed') {
+    if (data === 'session-closed' || data === 'session-expired') {
       revision++;
       csrf = null;
-      clear();
+      clear(data === 'session-expired' ? 'expired' : 'ready');
     }
   };
 
@@ -102,7 +106,7 @@ export function createLocalSession(transport: typeof fetch = fetch, browser?: Wi
 
   async function accept(response: Response, expectedRevision: number) {
     const token: { accessToken?: string; expiresIn?: number } = await response.json();
-    const subject = token.accessToken ? subjectIn(token.accessToken) : null;
+    const subject = token.accessToken ? claimsIn(token.accessToken)?.subject : null;
     if (!subject || !token.accessToken || !Number.isFinite(token.expiresIn) || token.expiresIn! <= 0) throw new AuthError(0);
     if (revision !== expectedRevision) return;
     csrf = null;
@@ -116,11 +120,7 @@ export function createLocalSession(transport: typeof fetch = fetch, browser?: Wi
     const expectedRevision = revision;
     refreshInFlight = ordered(async () => {
       if (revision !== expectedRevision) return;
-      try { await accept(await post('refresh'), expectedRevision); }
-      catch (error) {
-        if (revision === expectedRevision && error instanceof AuthError && error.status === 401) clear();
-        throw error;
-      }
+      await accept(await post('refresh'), expectedRevision);
     }).finally(() => { refreshInFlight = null; });
     return refreshInFlight;
   }
@@ -128,6 +128,14 @@ export function createLocalSession(transport: typeof fetch = fetch, browser?: Wi
   async function authenticate(operation: 'login' | 'register', credentials: Record<string, string>) {
     const expectedRevision = ++revision;
     await ordered(async () => { await accept(await post(operation, credentials), expectedRevision); });
+  }
+
+  function expire(expectedRevision: number) {
+    if (revision !== expectedRevision || !session) return;
+    revision++;
+    csrf = null;
+    clear('expired');
+    channel?.postMessage('session-expired');
   }
 
   return {
@@ -161,23 +169,49 @@ export function createLocalSession(transport: typeof fetch = fetch, browser?: Wi
     async request(input, init) {
       const headers = new Headers(init?.headers);
       const previous = headers.get('Authorization')?.replace(/^Bearer /, '') ?? '';
-      const subject = subjectIn(previous);
+      const subject = claimsIn(previous)?.subject;
       if (!session || session.subject !== subject) return new Response(null, { status: 401 });
-      const attempted = session.accessToken;
-      headers.set('Authorization', 'Bearer ' + attempted);
-      const response = await transport(input, { ...init, headers });
-      if (response.status !== 401 || !session || session.subject !== subject) return response;
-      if (session.accessToken === attempted) {
-        try { await refresh(); }
-        catch (error) {
+      const expectedRevision = revision;
+      const sendWith = (token: string) => {
+        const requestHeaders = new Headers(headers);
+        requestHeaders.set('Authorization', 'Bearer ' + token);
+        return transport(input, { ...init, headers: requestHeaders });
+      };
+      const renew = async () => {
+        try {
+          await refresh();
+          return null;
+        } catch (error) {
+          expire(expectedRevision);
           if (error instanceof AuthError && error.status > 0) return new Response(null, { status: error.status,
             headers: error.retryAfter ? { 'Retry-After': String(error.retryAfter) } : undefined });
           throw error;
         }
+      };
+      const expiresAt = claimsIn(session.accessToken)?.expiresAt;
+      // Refresh ahead of expiry to cover a token expiring in transit.
+      const renewBeforeRequest = expiresAt != null && expiresAt <= Date.now() + 5_000;
+      if (renewBeforeRequest) {
+        const failure = await renew();
+        if (failure) return failure;
       }
-      if (!session || session.subject !== subject) return response;
-      headers.set('Authorization', 'Bearer ' + session.accessToken);
-      return transport(input, { ...init, headers });
+      if (!session || session.subject !== subject || revision !== expectedRevision) return new Response(null, { status: 401 });
+      const attempted = session.accessToken;
+      const response = await sendWith(attempted);
+      if (response.status !== 401 || !session || session.subject !== subject || revision !== expectedRevision) return response;
+      if (renewBeforeRequest) {
+        if (session.accessToken === attempted) expire(expectedRevision);
+        return response;
+      }
+      if (session.accessToken === attempted) {
+        const failure = await renew();
+        if (failure) return failure;
+      }
+      if (!session || session.subject !== subject || revision !== expectedRevision) return response;
+      const renewed = session.accessToken;
+      const retried = await sendWith(renewed);
+      if (retried.status === 401 && session?.accessToken === renewed) expire(expectedRevision);
+      return retried;
     },
   };
 }

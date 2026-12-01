@@ -1,0 +1,8 @@
+.git
+**/node_modules
+**/dist
+**/target
+frontend/.flow-review
+var
+.env
+**/.env

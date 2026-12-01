@@ -30,7 +30,6 @@ public final class PortfolioPhotoSeeder {
     static Map<UUID, String> samples() { return SAMPLES; }
 
     public static void attach(Connection connection, Path directory) throws SQLException, IOException {
-        var storage = new LocalPhotoStorage(directory);
         try (var reserve = connection.prepareStatement("""
                     UPDATE transpormap_private.tm_alert SET photo_intent = 'available'
                     WHERE id = ? AND photo_intent = 'none'
@@ -40,26 +39,40 @@ public final class PortfolioPhotoSeeder {
                     INSERT INTO transpormap_private.tm_alert_photo
                         (alert_id, storage_key, content_type, byte_size, sha256)
                     VALUES (?, ?, 'image/jpeg', ?, ?)
+                    """);
+             var existing = connection.prepareStatement("""
+                    SELECT storage_key, sha256 FROM transpormap_private.tm_alert_photo WHERE alert_id = ?
+                    """);
+             var content = connection.prepareStatement("""
+                    INSERT INTO transpormap_private.tm_photo_content(storage_key, content) VALUES (?, ?)
+                    ON CONFLICT (storage_key) DO NOTHING
                     """)) {
             for (var entry : SAMPLES.entrySet()) {
                 var alert = entry.getKey();
-                reserve.setObject(1, alert);
-                if (reserve.executeUpdate() == 0) continue;
                 var resource = new ClassPathResource("db/seed/photos/" + entry.getValue() + ".jpg");
                 byte[] bytes = resource.getContentAsByteArray();
                 String sha256 = sha256(bytes);
-                String key = storage.save(bytes);
-                try {
+                String key = null;
+                existing.setObject(1, alert);
+                try (var row = existing.executeQuery()) {
+                    if (row.next()) {
+                        if (!sha256.equals(row.getString(2))) continue;
+                        key = row.getString(1);
+                    }
+                }
+                if (key == null) {
+                    reserve.setObject(1, alert);
+                    if (reserve.executeUpdate() == 0) continue;
+                    key = UUID.randomUUID() + ".jpg";
                     insert.setObject(1, alert);
                     insert.setString(2, key);
                     insert.setInt(3, bytes.length);
                     insert.setString(4, sha256);
                     insert.executeUpdate();
-                } catch (SQLException | RuntimeException failure) {
-                    try { storage.delete(key); }
-                    catch (IOException cleanup) { failure.addSuppressed(cleanup); }
-                    throw failure;
                 }
+                content.setString(1, key);
+                content.setBytes(2, bytes);
+                content.executeUpdate();
             }
         }
     }

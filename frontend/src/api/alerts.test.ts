@@ -51,6 +51,19 @@ describe('alerts API', () => {
     await expect(api.list('expired')).rejects.toMatchObject({ status: 401 } satisfies Partial<ApiError>);
   });
 
+  it('exposes the current state and detail of a moderation conflict', async () => {
+    const problem = {
+      status: 409, code: 'INVALID_TARGET_STATE', currentState: 'hidden',
+      detail: 'La alerta ya está oculta.',
+    };
+    const api = createAlertsApi('https://api.example.test', async () => new Response(JSON.stringify(problem), {
+      status: 409, headers: { 'Content-Type': 'application/problem+json' },
+    }));
+    await expect(api.decideModeration('token', {
+      targetType: 'ALERT', targetId: validAlert.id, action: 'HIDE', reason: 'Revisado',
+    })).rejects.toMatchObject(problem);
+  });
+
   it('bounds a stalled API request so cached access can take over', async () => {
     vi.useFakeTimers();
     try {
@@ -149,7 +162,7 @@ describe('alerts API', () => {
     const transport = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 }));
     await createAlertsApi('https://api.example.test', transport).nearby('token', { latitude: 10, longitude: -74 }, 'cursor-value');
     expect(transport).toHaveBeenCalledWith('https://api.example.test/v1/alerts/nearby', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ center: { latitude: 10, longitude: -74 }, radiusMeters: 20000, limit: 25, status: 'active', cursor: 'cursor-value' }),
+      method: 'POST', body: JSON.stringify({ center: { latitude: 10, longitude: -74 }, radiusMeters: 20000, limit: 25, cursor: 'cursor-value' }),
       headers: expect.objectContaining({ Authorization: 'Bearer token' }),
     }));
   });
@@ -199,22 +212,54 @@ describe('alerts API', () => {
   it('loads and validates the administrator moderation queue', async () => {
     const report = { id: 'fe0e30af-f4bc-4bd6-a692-01543fd7fd39', reporterId: '3af6d915-e52e-42e3-b98c-16f55c2a996f',
       target: { type: 'ALERT', id: 'c3a83f18-49ab-4750-bfc8-664ef540f3ed', ownerId: 'c035a491-b99c-40ba-9cd1-c272d0b3c77d' },
+      reporterAlias: 'Testigo vial', targetLabel: 'Cierre en Guaduas', status: 'open',
       reason: 'Contenido contradictorio', createdAt: '2026-11-23T12:00:00Z' };
-    const transport = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify([report]), { status: 200 }));
-    const reports = await createAlertsApi('https://api.example.test', transport).moderationReports('token');
-    expect(reports).toEqual([report]);
-    expect(transport).toHaveBeenCalledWith('https://api.example.test/v1/admin/moderation/reports?limit=50', expect.objectContaining({ cache: 'no-store' }));
+    const response = { items: [report], nextCursor: 'después', total: 2 };
+    const transport = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify(response), { status: 200 }));
+    const reports = await createAlertsApi('https://api.example.test', transport).moderationReports('token', 'open', 'Guaduas', 'anterior');
+    expect(reports).toEqual(response);
+    expect(transport).toHaveBeenCalledWith('https://api.example.test/v1/admin/moderation/reports?state=open&limit=20&search=Guaduas&cursor=anterior', expect.objectContaining({ cache: 'no-store' }));
   });
-  it('loads only well-formed administrator audit history without caching', async () => {
+  it('accepts a current moderation detail only for the requested report', async () => {
+    const id = 'fe0e30af-f4bc-4bd6-a692-01543fd7fd39';
+    const ownerId = 'c035a491-b99c-40ba-9cd1-c272d0b3c77d';
+    const report = { id, reporterId: '3af6d915-e52e-42e3-b98c-16f55c2a996f',
+      target: { type: 'ACCOUNT', id: ownerId, ownerId }, reporterAlias: 'Testigo vial', targetLabel: 'Transportista',
+      status: 'open', reason: 'Contenido contradictorio', createdAt: '2026-11-23T12:00:00Z' };
+    const payload = { report, owner: { id: ownerId, alias: 'Transportista', state: 'ACTIVE', role: 'USER' },
+      alert: null, decision: null, allowedActions: ['SUSPEND', 'DISMISS'] };
+    const transport = vi.fn(async () => new Response(JSON.stringify(payload)));
+    const api = createAlertsApi('https://api.example.test', transport);
+    await expect(api.moderationReport('token', id)).resolves.toEqual(payload);
+    await expect(api.moderationReport('token', ownerId)).rejects.toThrow();
+  });
+  it('loads only well-formed paged audit history without caching and sends its search and cursor', async () => {
     const decision = { id: 'fe0e30af-f4bc-4bd6-a692-01543fd7fd39', reportId: null,
       moderatorId: '3af6d915-e52e-42e3-b98c-16f55c2a996f', targetType: 'ALERT',
       targetId: 'c3a83f18-49ab-4750-bfc8-664ef540f3ed', action: 'HIDE', reason: 'Revisión confirmada',
-      createdAt: '2026-11-23T12:00:00Z' };
-    const transport = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify([decision]), { status: 200 }));
-    const history = await createAlertsApi('https://api.example.test', transport).moderationDecisions('token');
-    expect(history).toEqual([decision]);
-    expect(transport).toHaveBeenCalledWith('https://api.example.test/v1/admin/moderation/decisions?limit=50', expect.objectContaining({ cache: 'no-store' }));
-    const malformed = createAlertsApi('https://api.example.test', async () => new Response(JSON.stringify([{ ...decision, action: 'GRANT_ADMIN' }]), { status: 200 }));
+      createdAt: '2026-11-23T12:00:00Z', moderatorAlias: 'Moderadora', targetLabel: 'Tramo en obras',
+      reverses: null, reverted: false, reversible: true };
+    const page = { items: [decision], total: 2, nextCursor: 'siguiente' };
+    const transport = vi.fn(async (_input: RequestInfo | URL) => new Response(JSON.stringify(page), { status: 200 }));
+    const history = await createAlertsApi('https://api.example.test', transport).moderationDecisions('token', 'Tramo', 'anterior');
+    expect(history).toEqual(page);
+    expect(transport).toHaveBeenCalledWith('https://api.example.test/v1/admin/moderation/decisions?limit=20&search=Tramo&cursor=anterior', expect.objectContaining({ cache: 'no-store' }));
+    const malformed = createAlertsApi('https://api.example.test', async () => new Response(JSON.stringify({
+      ...page, items: [{ ...decision, action: 'GRANT_ADMIN' }],
+    }), { status: 200 }));
     await expect(malformed.moderationDecisions('token')).rejects.toThrow();
+  });
+
+  it('requires a reason and a no-content confirmation for a linked moderation reversal', async () => {
+    const id = 'fe0e30af-f4bc-4bd6-a692-01543fd7fd39';
+    const transport = vi.fn(async (_input: RequestInfo | URL) => new Response(null, { status: 204 }));
+    const api = createAlertsApi('https://api.example.test', transport);
+    await expect(api.reverseModeration('token', id, '   ')).rejects.toThrow();
+    expect(transport).not.toHaveBeenCalled();
+    await api.reverseModeration('token', id, '  Estado verificado  ');
+    expect(transport).toHaveBeenCalledWith(`https://api.example.test/v1/admin/moderation/decisions/${id}/reversal`,
+      expect.objectContaining({ body: JSON.stringify({ reason: 'Estado verificado' }), method: 'POST' }));
+    const uncertain = createAlertsApi('https://api.example.test', async () => new Response('{}', { status: 200 }));
+    await expect(uncertain.reverseModeration('token', id, 'Estado verificado')).rejects.toThrow();
   });
 });

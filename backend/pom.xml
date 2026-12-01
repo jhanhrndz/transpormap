@@ -147,7 +147,7 @@
 					<configuration>
 						<failIfNoTests>true</failIfNoTests>
 						<includes>
-							<include>**/JdbcModerationRepositoryIT.java</include>
+							<include>**/ModerationRepositoryIT.java</include>
 						</includes>
 					</configuration>
 					<executions>

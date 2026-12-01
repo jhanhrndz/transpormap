@@ -2,6 +2,7 @@ import { colombiaOutline } from './colombiaOutline';
 import type { LocationPoint } from './AlertLocationPicker';
 
 export const colombiaCenter: LocationPoint = { latitude: 4.7, longitude: -74.1 };
+export const colombiaExtent = [{ latitude: -4.3, longitude: -82 }, { latitude: 13.6, longitude: -66.8 }] as const;
 export const mapViewStorageKey = 'transpormap-map-view';
 export type MapView = LocationPoint & { zoom: number };
 

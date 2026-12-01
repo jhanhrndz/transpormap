@@ -5,9 +5,9 @@ import com.jhandev.transpormap.identity.persistence.AccountRepository;
 import com.jhandev.transpormap.identity.AccountProfileService;
 import com.jhandev.transpormap.alert.photo.AlertPhotoService;
 import com.jhandev.transpormap.alert.photo.LocalPhotoStorage;
+import com.jhandev.transpormap.alert.photo.PostgresPhotoStorage;
 import com.jhandev.transpormap.moderation.ModerationRepository;
 import com.jhandev.transpormap.moderation.ModerationService;
-import com.jhandev.transpormap.moderation.persistence.JdbcModerationRepository;
 import java.net.URI;
 import java.time.Clock;
 import java.util.Arrays;
@@ -19,7 +19,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.core.annotation.Order;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -33,30 +32,20 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 @Configuration
 @ConditionalOnProperty(name="transpormap.api.enabled", havingValue="true")
-@EnableScheduling
 class AlertApiConfiguration {
     @Bean AlertApplicationService alertApplicationService(AlertRepository alerts, AccountRepository accounts) {
         return new AlertApplicationService(accounts, alerts, Clock.systemUTC());
     }
-    @Bean AlertPhotoService alertPhotoService(AlertRepository alerts, AccountRepository accounts,
+    @Bean AlertPhotoService alertPhotoService(AlertRepository alerts, AccountRepository accounts, DataSource source,
             @Value("${transpormap.photos.directory:var/photos}") String directory) {
         return new AlertPhotoService(accounts, alerts,
-                new LocalPhotoStorage(Path.of(directory)));
+                new PostgresPhotoStorage(source, new LocalPhotoStorage(Path.of(directory))));
     }
     @Bean AccountProfileService accountProfileService(AccountRepository accounts) {
         return new AccountProfileService(accounts);
     }
-    @Bean ModerationRepository moderationRepository(DataSource source) {
-        return new JdbcModerationRepository(source);
-    }
     @Bean ModerationService moderationService(AccountRepository accounts, ModerationRepository moderationRepository) {
         return new ModerationService(accounts, moderationRepository, Clock.systemUTC());
-    }
-    @Bean com.jhandev.transpormap.moderation.ModerationRetentionService moderationRetentionService(
-            ModerationService moderationService,
-            @Value("${transpormap.moderation.audit-retention-days:180}") int retentionDays) {
-        return new com.jhandev.transpormap.moderation.ModerationRetentionService(
-                moderationService, Clock.systemUTC(), java.time.Duration.ofDays(retentionDays));
     }
     @Bean CorsConfigurationSource corsConfigurationSource(@Value("${transpormap.api.allowed-origins:http://localhost:5173}") String origins) {
         var allowed=Arrays.stream(origins.split(",",-1)).map(String::trim).toList();

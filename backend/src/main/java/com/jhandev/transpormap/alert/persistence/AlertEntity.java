@@ -71,6 +71,10 @@ class AlertEntity {
         this.segmentEnd = geometry(command.segmentEnd());
     }
 
+    void setHiddenAt(Instant hiddenAt) {
+        removedAt = hiddenAt;
+    }
+
     private static Point geometry(GeoPoint point) {
         return point == null ? null : GEOMETRY.createPoint(new Coordinate(point.longitude(), point.latitude()));
     }

@@ -3,6 +3,7 @@ package com.jhandev.transpormap.integration;
 import com.jhandev.transpormap.identity.persistence.AccountRepository;
 import com.jhandev.transpormap.alert.persistence.AlertRepository;
 import com.jhandev.transpormap.alert.persistence.PostgisDialect;
+import com.jhandev.transpormap.moderation.ModerationRepository;
 import jakarta.persistence.EntityManagerFactory;
 import java.util.Map;
 import javax.sql.DataSource;
@@ -38,8 +39,9 @@ final class AccountRepositoryTestContext {
 
     @TestConfiguration(proxyBeanMethods = false)
     @EnableTransactionManagement
-    @EnableJpaRepositories(basePackageClasses = {AccountRepository.class, AlertRepository.class})
-    @ComponentScan(basePackageClasses = {AccountRepository.class, AlertRepository.class})
+    @EnableJpaRepositories(basePackageClasses = {AccountRepository.class, AlertRepository.class, ModerationRepository.class})
+    @ComponentScan(basePackageClasses = {AccountRepository.class, AlertRepository.class},
+            basePackages = "com.jhandev.transpormap.moderation.persistence")
     static class JpaConfig {
         @Bean
         static PersistenceExceptionTranslationPostProcessor translatePersistenceExceptions() {
@@ -50,7 +52,8 @@ final class AccountRepositoryTestContext {
         LocalContainerEntityManagerFactoryBean entityManagerFactory(DataSource source) {
             var factory = new LocalContainerEntityManagerFactoryBean();
             factory.setDataSource(source);
-            factory.setPackagesToScan(AccountRepository.class.getPackageName(), AlertRepository.class.getPackageName());
+            factory.setPackagesToScan(AccountRepository.class.getPackageName(), AlertRepository.class.getPackageName(),
+                    ModerationRepository.class.getPackageName());
             factory.setJpaVendorAdapter(new HibernateJpaVendorAdapter());
             factory.setJpaPropertyMap(Map.of("hibernate.hbm2ddl.auto", "validate",
                     "hibernate.dialect", PostgisDialect.class.getName()));

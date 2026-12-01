@@ -84,8 +84,6 @@ class ModerationServiceTest {
                 new AccountRepository.Account(MODERATOR, "Admin", "ADMIN")));
         var target = new ModerationRules.Target(ModerationRules.TargetType.ALERT, ALERT, REPORTER);
         when(repository.findTarget(ModerationRules.TargetType.ALERT, ALERT)).thenReturn(Optional.of(target));
-        when(repository.findOpenReport(REPORT)).thenReturn(Optional.of(new ModerationRepository.ReportRecord(
-                REPORT, REPORTER, target, "Cierre falso", NOW)));
 
         service.decide(jwt(MODERATOR), ModerationRules.TargetType.ALERT, ALERT, REPORT,
                 ModerationRules.Action.HIDE, "Verificado por moderación");
@@ -102,11 +100,8 @@ class ModerationServiceTest {
         var service = service(accounts, repository);
         when(accounts.findActive(ISSUER, MODERATOR.toString())).thenReturn(Optional.of(
                 new AccountRepository.Account(MODERATOR, "Admin", "ADMIN")));
-        var alertTarget = new ModerationRules.Target(ModerationRules.TargetType.ALERT, ALERT, REPORTER);
         var accountTarget = new ModerationRules.Target(ModerationRules.TargetType.ACCOUNT, REPORTER, REPORTER);
         when(repository.findTarget(ModerationRules.TargetType.ACCOUNT, REPORTER)).thenReturn(Optional.of(accountTarget));
-        when(repository.findOpenReport(REPORT)).thenReturn(Optional.of(new ModerationRepository.ReportRecord(
-                REPORT, MODERATOR, alertTarget, "Abuso", NOW)));
 
         service.decide(jwt(MODERATOR), ModerationRules.TargetType.ACCOUNT, REPORTER, REPORT,
                 ModerationRules.Action.SUSPEND, "Abuso confirmado");

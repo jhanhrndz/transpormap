@@ -4,6 +4,16 @@
 
 ## Plan vigente para la demo de portafolio
 
+### Estado reanudable
+
+- **R1.3** · Mapa compacto, continuidad del pin y su foco, avisos con pausa y cierre, navegación estable, validación del formulario de moderación y conflictos claros. El acceso sin cookie devuelve 401 sin gastar la cuota de renovación. Commits locales `45a9de0`, `fc5be53`, `528387e`, `b9b734a`, `9610eaf`.
+- **R2.1** · Moderación usa JPA con bloqueos de fila y auditoría transaccional. Se retiró la purga y se conservaron las migraciones históricas. Commits `9f4ac7a`, `cdae5c4`.
+- **R2.2** · Cola y detalle, búsqueda y decisiones con auditoría. Un reporte concurrente recibe el estado vigente. Suspender revoca familias de sesión y se mantiene el acceso a alertas ocultas solo para ADMIN. Commits `dd57364`, `1f07fe4`.
+- **R2.3 / H6** · Registros de alertas ocultas y cuentas suspendidas, historial con reversión enlazada de una sola vez e indicadores de PostgreSQL. Commits `6d84a1a`, `917a329`.
+- **Última base verde** · Desde `backend`, `.\mvnw.cmd -o clean verify -Ppostgis-it -B` pasó 136 pruebas y 40 integraciones. Desde `frontend`, `npm.cmd test` pasó 103, `npm.cmd run build` compiló y Chrome pasó 72 pruebas visuales con datos controlados. `node node_modules/@playwright/test/cli.js test --config=playwright.live.config.ts --output=test-results/r23-live` pasó 15 recorridos reales con `TRANSPORMAP_LIVE_ORIGIN=http://localhost:5180` usando `compose.e2e.yaml`. Se verificaron el 409 esperado entre moderadores, la restauración, la reactivación y la auditoría enlazada. Las capturas de historial en escritorio y móvil, claro y oscuro, están en `frontend/test-results/r23-live/`.
+- **En curso** · Cerrar H2 con historial por cuenta y evidencia de cursor e idempotencia. Siguen H3, H4, H5, README y guion, H7 y H8.
+- **Supuestos** · Los recorridos que crean registros usan un volumen aislado. La demo pública y las cuentas de proveedores quedan sujetas a autorización expresa.
+
 Una misma aplicación React, Spring Boot y PostgreSQL/PostGIS servirá el recorrido de cinco minutos y sus E2E. La dirección visual elegida es [Cabina de ruta](portfolio/prototipos/cabina.html). Su implementación en H1 comienza después de la revisión de la referencia JDBC. Las horas son estimaciones de trabajo efectivo, incluyen interfaz, pruebas y cierre de cada hito, y suponen un motor Docker operativo.
 
 **Referencia JDBC previa a JPA, 24 de noviembre de 2026, devlop en 8c69537.** Desde backend se ejecutó `.\mvnw.cmd -o -Ppostgis-it verify -B` con Docker Engine 29.9.3. Reempaquetado correcto, 124/124 pruebas Surefire aprobadas. Failsafe ejecutó 17 integraciones contra Testcontainers/PostGIS: 16 aprobadas, 1 error al preparar los datos de JdbcModerationRepositoryIT, 0 omitidas. La segunda inserción en la prueba de retención repite la combinación reporter_id, target_type, target_id y PostgreSQL rechaza el duplicado antes de ejecutar la purga. Maven terminó con código 1 a las 21:01 de Bogotá tras 3 min 21 s. Al iniciar H1, corregir únicamente los datos de esa prueba, respetar la unicidad y repetir la suite JDBC antes de migrar usuarios. Conservar esta referencia histórica y añadir el resultado verde cuando se obtenga.

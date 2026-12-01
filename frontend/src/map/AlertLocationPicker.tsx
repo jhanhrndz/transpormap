@@ -5,12 +5,14 @@ import { colombiaCenter, withinColombiaView } from './mapLocation';
 import 'leaflet/dist/leaflet.css';
 import '../design/cabina.css';
 import './alert-location-picker.css';
+import { useFeedback } from '../app/Feedback';
 
 export type LocationPoint = { latitude: number; longitude: number };
 
 const steps = { ArrowUp: [1, 0], ArrowDown: [-1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] } as const;
 
 type Props = {
+  purpose?: 'report' | 'corridor';
   point: LocationPoint | null;
   disabled: boolean;
   onPointChange: (point: LocationPoint) => void;
@@ -25,9 +27,11 @@ export function AlertLocationPicker(props: Props) {
   const current = useRef(props);
   const request = useRef(0);
   const [locating, setLocating] = useState(false);
-  const [feedback, setFeedback] = useState('');
+  const notify = useFeedback();
+  const [accuracy, setAccuracy] = useState<number | null>(null);
   const [mapFailed, setMapFailed] = useState(false);
   const { point, disabled } = props;
+  const report = props.purpose !== 'corridor';
 
   useEffect(() => {
     current.current = props;
@@ -46,12 +50,12 @@ export function AlertLocationPicker(props: Props) {
     request.current++;
     finishLocation();
     if (!withinColombiaView(next)) {
-      setFeedback('Elige un punto dentro de Colombia.');
+      notify('error', 'Elige un punto dentro de Colombia.');
       const previous = current.current.point ?? colombiaCenter;
       markerRef.current?.setLatLng([previous.latitude, previous.longitude]);
       return;
     }
-    setFeedback('Pin colocado.');
+    setAccuracy(null);
     markerRef.current?.setLatLng([next.latitude, next.longitude]);
     current.current.onPointChange(next);
   }
@@ -127,39 +131,41 @@ export function AlertLocationPicker(props: Props) {
       const reason = cause?.code === 1 ? 'No se concedió permiso de ubicación.'
         : cause?.code === 3 ? 'La solicitud de ubicación agotó el tiempo.'
         : 'No pudimos obtener la ubicación del dispositivo.';
-      setFeedback(reason + ' Puedes colocar el pin en el mapa.');
+      notify('error', reason + ' Puedes colocar el pin en el mapa.');
     };
     if (!navigator.geolocation) { fail(); return; }
     setLocating(true);
     current.current.onLocatingChange(true);
-    setFeedback('Buscando ubicación del dispositivo…');
     try {
       navigator.geolocation.getCurrentPosition(({ coords }) => {
         if (request.current !== active) return;
         finishLocation();
         const next = { latitude: coords.latitude, longitude: coords.longitude };
         if (!withinColombiaView(next)) {
-          setFeedback('La ubicación del dispositivo está fuera de Colombia. Puedes colocar el pin en el mapa.');
+          notify('error', 'La ubicación del dispositivo está fuera de Colombia. Puedes colocar el pin en el mapa.');
           return;
         }
         current.current.onPointChange(next);
         markerRef.current?.setLatLng([next.latitude, next.longitude]);
         mapRef.current?.setView([next.latitude, next.longitude], 15);
-        const accuracy = Number.isFinite(coords.accuracy) ? ' Precisión estimada: ±' + Math.round(coords.accuracy) + ' m.' : '';
-        setFeedback('Ubicación del dispositivo colocada.' + accuracy);
+        setAccuracy(Number.isFinite(coords.accuracy) ? Math.round(coords.accuracy) : null);
       }, fail, { timeout: 10_000, maximumAge: 0, enableHighAccuracy: true });
     } catch { fail(); }
   }
 
   return <fieldset className="report-location cabina-tokens">
-    <legend>Ubicación de la alerta</legend>
-    <p className="hint" id={descriptionId}>La alerta se publicará en este punto; arrastra el pin para ajustarlo. También puedes tocar el mapa o usar las flechas del teclado.</p>
-    <div ref={element} className="report-location-map" role="group" aria-label="Mapa para ubicar la alerta" aria-describedby={descriptionId} />
+    <legend>{report ? 'Ubicación de la alerta' : 'Punto del corredor'}</legend>
+    <p className="hint" id={descriptionId}>{report
+      ? 'La alerta se publicará en este punto; arrastra el pin para ajustarlo. También puedes tocar el mapa o usar las flechas del teclado.'
+      : 'Toca el mapa o mueve el pin con las flechas para elegir un punto en Colombia.'}</p>
+    <div ref={element} className="report-location-map" role="group"
+      aria-label={report ? 'Mapa para ubicar la alerta' : 'Mapa para elegir el punto del corredor'} aria-describedby={descriptionId} />
     {mapFailed && <p className="hint">No se pudo cargar el mapa de calles. Puedes colocar el pin con el contorno de Colombia o usar tu ubicación.</p>}
     <button className="cabina-button report-location-target" type="button" onClick={useLocation} disabled={disabled || locating}>
       {locating ? 'Obteniendo ubicación…' : 'Usar mi ubicación'}
     </button>
-    <p className="report-location-feedback" role="status">{feedback || (point ? 'Pin colocado.' : 'Selecciona un punto para continuar.')}</p>
+    <p className="report-location-feedback" role="status">{point ? 'Pin colocado.' : 'Selecciona un punto para continuar.'}
+      {accuracy !== null ? ` Precisión estimada: ±${accuracy} m.` : ''}</p>
     <details>
       <summary className="report-location-target">Detalles avanzados</summary>
       <p>Latitud: <output aria-label="Latitud del pin">{point?.latitude.toFixed(5) ?? 'Sin seleccionar'}</output></p>

@@ -6,9 +6,9 @@ TransporMap es la refactorización del proyecto Java de escritorio original para
 
 ## Capacidades actuales
 
-- React y TypeScript con temas claro y oscuro, mapa con consulta por cercanía y detalle por pin, feed, reportes propios y perfil.
-- Publicación con pin, referencia opcional y foto. Las confirmaciones comunitarias actualizan la tarjeta.
-- Panel ADMIN con reportes, decisiones e historial. La prueba E2E registra una decisión y comprueba su efecto sobre las alertas visibles.
+- React y TypeScript con temas claro y oscuro, mapa con filtros por tipo, severidad y vigencia, búsquedas por cercanía y corredor A–B, detalle por pin, feed y perfil. El detalle conserva el foco cuando la consulta del mapa se actualiza.
+- Publicación con pin, referencia opcional y foto. Las confirmaciones comunitarias actualizan la tarjeta. Los resultados aparecen en avisos que se pueden cerrar y que hacen pausa al enfocarlos o al pasar el ratón.
+- Panel ADMIN con cola de reportes, alertas ocultas, cuentas suspendidas e historial. La búsqueda y los indicadores consultan PostgreSQL. Ocultar retira la alerta de la vista del transportista. Suspender impide el acceso y revoca las sesiones de la cuenta. Una reversión agrega una decisión enlazada al historial.
 - Spring Boot con seguridad propia, JWT de acceso y refresh rotatorio. PostgreSQL/PostGIS, Flyway y persistencia JPA para cuentas y alertas.
 - PWA con consultas guardadas y borradores locales. El envío de los borradores se inicia desde la interfaz. La demo usa datos sintéticos.
 
@@ -66,6 +66,8 @@ Al publicar, el servidor comprueba el punto contra el polígono terrestre de Col
 Con Compose en ejecución, desde `frontend` puedes comprobar los recorridos reales de acceso, publicación y moderación con `npm.cmd ci` y `npm.cmd run test:browser:live -- --trace on`. La suite usa Chrome y apunta a `http://localhost:5173` de forma predeterminada.
 
 Para recorrer la demo, inicia sesión como transportista, abre el título de un pin en **Mapa** y publica una alerta con una referencia del lugar. En **Alertas**, confirma una publicación de otra cuenta. Para revisar reportes e historial, entra con la cuenta de moderación.
+
+Las decisiones de moderación se conservan en PostgreSQL con su motivo, cuenta responsable y fecha para consultar el historial.
 
 E2 habilita las rutas de sesión en la API. Cerrar sesión revoca la familia de refresh y borra su cookie. Un JWT de acceso ya emitido puede seguir válido hasta cinco minutos. Se eligió esa ventana para validar los JWT sin una consulta de sesión por petición. La revocación inmediata requeriría una lectura en base o caché por petición protegida y añadiría latencia y una dependencia de disponibilidad. La cookie usa `Secure` por defecto. Mantén `TRANSPORMAP_AUTH_COOKIE_SECURE=true` al publicar por HTTPS. [ADR de sesión propia](docs/adr/009-sesion-propia.md)
 
@@ -126,7 +128,7 @@ Set-Location backend
 
 El primer comando ejecuta verificaciones que prescinden del contenedor. El perfil `postgis-it` usa Testcontainers y requiere Docker funcionando. Compose configura la conexión a PostgreSQL y la API usa el JWK privado generado para el entorno local. El navegador usa el mismo origen de React para las rutas `/v1`.
 
-Para ejecutar las tres pruebas SQL de moderación H6 sin Docker, instala PostgreSQL con PostGIS, crea una base vacía llamada `transpormap_test` y configura en la sesión de PowerShell `TRANSPORMAP_TEST_POSTGIS_URL` (`jdbc:postgresql://localhost:5432/transpormap_test`), `TRANSPORMAP_TEST_POSTGIS_USER` y `TRANSPORMAP_TEST_POSTGIS_PASSWORD`. Después ejecuta `.\mvnw.cmd verify -Ppostgis-native-it`. El test solo acepta hosts loopback y esa base exacta; elimina el esquema privado y el historial de Flyway al preparar cada caso. No uses una base con información que quieras conservar. Este perfil cubre H6; el resto de IT continúa en `postgis-it`.
+Para repetir las integraciones JPA de moderación con una instancia local de PostgreSQL/PostGIS, crea una base de pruebas vacía llamada `transpormap_test`. Configura `TRANSPORMAP_TEST_POSTGIS_URL` (`jdbc:postgresql://localhost:5432/transpormap_test`), `TRANSPORMAP_TEST_POSTGIS_USER` y `TRANSPORMAP_TEST_POSTGIS_PASSWORD` en PowerShell y ejecuta `.\mvnw.cmd verify -Ppostgis-native-it`. El perfil exige esa base en loopback y reinicializa su esquema privado e historial de Flyway antes de cada caso. El perfil `postgis-it` ejecuta la suite completa con Testcontainers.
 
 ## Estado de seguridad y operación
 
@@ -134,6 +136,34 @@ Para ejecutar las tres pruebas SQL de moderación H6 sin Docker, instala Postgre
 - Quedan pendientes la publicación autorizada de la demo y la generación del contrato OpenAPI desde el código. El contrato enlazado arriba es el borrador versionado.
 - La opción evaluada el 26 de noviembre de 2026 es un contenedor Docker en Render Free que sirva React y Spring Boot bajo el mismo origen, con PostgreSQL/PostGIS en Neon Free. Antes de publicar se deben comprobar la memoria con 512 MB, el arranque, Flyway, las cookies sobre HTTPS y la persistencia de fotos. [Render Free](https://render.com/docs/free) · [Límites de Neon](https://neon.com/pricing) · [PostGIS en Neon](https://neon.com/docs/extensions/postgis)
 
+### Ensayo local con un solo origen y 512 MiB
+
+El Dockerfile de raíz compila React y empaqueta sus archivos dentro del JAR. Spring Boot sirve la interfaz, el service worker y `/v1` en el puerto indicado por `PORT`. La configuración de ensayo usa PostgreSQL/PostGIS en un proyecto Compose separado y publica la demo en `localhost:18080`.
+
+```powershell
+docker build -t transpormap-local-512-check .
+docker compose --env-file .env -p transpormap512 -f compose.512mb.yaml up -d --wait
+Invoke-RestMethod http://localhost:18080/v1/health
+docker stats --no-stream transpormap512-backend-1
+docker compose --env-file .env -p transpormap512 -f compose.512mb.yaml logs backend
+```
+
+En el ensayo local, Spring Boot registr? 24,255 s de arranque y Docker midi? 278,6 MiB en reposo de los 512 MiB disponibles. La base corr?a en un contenedor separado. Estas cifras no incluyen la espera del proveedor al reactivar una instancia suspendida.
+
+Las nuevas fotos se guardan en PostgreSQL. El seeder repone el contenido de las fotos sintéticas ya registradas y conserva sus identificadores. El volumen anterior permite seguir leyendo fotos locales heredadas. Para mover esas fotos al entorno público hace falta copiar sus datos o usar una base inicial limpia con el seeder.
+
+La pantalla de espera comprueba `/v1/health` antes de restaurar la sesión. Si el proveedor aún no ha entregado el HTML después de una visita en frío, la pantalla de arranque del proveedor se muestra primero.
+
 ## CI
+
+Para que Playwright cree sus datos en un volumen separado de la demo habitual, ejecuta estos comandos desde la raíz con el mismo `.env` local.
+
+```powershell
+docker compose -p transpormape2e -f compose.yaml -f compose.e2e.yaml up --build -d --wait
+Push-Location frontend
+$env:TRANSPORMAP_LIVE_ORIGIN = 'http://localhost:5180'
+npm.cmd run test:browser:live
+Pop-Location
+```
 
 GitHub Actions en `.github/workflows/ci.yml` está configurado para ejecutar pruebas unitarias, pruebas de interfaz en Chrome, compilación del cliente y verificación de Spring Boot con Testcontainers/PostGIS. El recorrido real contra Compose se ejecuta localmente con `npm.cmd run test:browser:live` y queda pendiente de incorporar al workflow.

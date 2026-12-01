@@ -26,7 +26,9 @@ export function AlertCard({ alert, media, children }: {
     <header className="post-author">
       <span className="post-avatar" aria-hidden="true">{initials}</span>
       <div><strong>{alert.authorAlias}</strong><time dateTime={alert.observedAt} title={new Date(alert.observedAt).toLocaleString('es-CO')}>{formatFeedTime(alert.observedAt)}</time></div>
-      <span className={`post-status is-${alert.status}`}>{statuses[alert.status] ?? 'Estado por confirmar'}</span>
+      <span className={`post-status is-${alert.hidden ? 'closed' : alert.status}`}>
+        {alert.hidden ? 'Oculta · solo moderación' : statuses[alert.status] ?? 'Estado por confirmar'}
+      </span>
     </header>
     <div className="post-tags">
       <span>{categories[alert.category] ?? 'Novedad vial'}</span>

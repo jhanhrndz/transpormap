@@ -1,4 +1,5 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useDismissible } from './useDismissible';
 
 type Props = {
   controls: ReactNode;
@@ -10,11 +11,21 @@ export function AlertFeedLayout({ controls, children, publish }: Props) {
   const filtersId = useId();
   const [expanded, setExpanded] = useState(false);
   const [hidden, setHidden] = useState(false);
+  const [compact, setCompact] = useState(false);
+  const tools = useRef<HTMLElement>(null);
+  const filterToggle = useRef<HTMLButtonElement>(null);
+  const dismiss = useCallback(() => {
+    if (filterToggle.current?.getAttribute('aria-expanded') !== 'true') return;
+    setExpanded(false);
+    if (tools.current?.contains(document.activeElement)) filterToggle.current.focus({ preventScroll: true });
+  }, []);
+  useDismissible(tools, dismiss, true);
 
   useEffect(() => {
     let lastScroll = window.scrollY;
     function update() {
       const position = Math.max(0, window.scrollY);
+      setCompact(previous => previous ? position > 24 : position > 100);
       const change = position - lastScroll;
       if (position < 12 || Math.abs(change) >= 12) {
         lastScroll = position;
@@ -25,11 +36,17 @@ export function AlertFeedLayout({ controls, children, publish }: Props) {
     return () => window.removeEventListener('scroll', update);
   }, []);
 
-  return <div className="alert-feed-layout">
-    <aside className="feed-tools" data-collapsed={hidden && !expanded} aria-label="Controles de alertas">
+  return <>
+    <header className="feed-desktop-title" data-compact={compact}>
+      <p className="context">Comunidad de transportistas · Colombia</p>
+      <h1>Alertas</h1>
+      <p>Revisa publicaciones, evidencia y confirmaciones de la comunidad.</p>
+    </header>
+    <div className="alert-feed-layout">
+    <aside className="feed-tools" ref={tools} data-collapsed={hidden && !expanded} aria-label="Controles de alertas">
       <header className="feed-mobile-title">
         <h1>Alertas</h1>
-        <button type="button" className="cabina-button" aria-expanded={expanded} aria-controls={filtersId}
+        <button type="button" className="cabina-button" ref={filterToggle} aria-expanded={expanded} aria-controls={filtersId}
           onClick={() => setExpanded(value => !value)}>Filtros</button>
       </header>
       <button type="button" className="primary feed-publish" aria-haspopup="dialog" onClick={publish}>Publicar alerta</button>
@@ -39,5 +56,6 @@ export function AlertFeedLayout({ controls, children, publish }: Props) {
       <h2 id="feed-title">Publicaciones de la comunidad</h2>
       {children}
     </section>
-  </div>;
+    </div>
+  </>;
 }

@@ -51,4 +51,12 @@ class SecurityBoundaryTests {
         mvc.perform(get("/actuator/health"))
                 .andExpect(status().isUnauthorized());
     }
+
+    @Test
+    void staticAppEntryAndAssetsArePublicButOtherPathsRemainProtected() throws Exception {
+        mvc.perform(get("/index.html")).andExpect(status().isOk());
+        mvc.perform(get("/assets/test.css")).andExpect(status().isOk());
+        mvc.perform(get("/service-worker.js")).andExpect(status().isOk());
+        mvc.perform(get("/secret.txt")).andExpect(status().isUnauthorized());
+    }
 }

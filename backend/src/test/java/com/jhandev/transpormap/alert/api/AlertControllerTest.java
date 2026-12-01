@@ -46,7 +46,7 @@ class AlertControllerTest {
         mvc.perform(get("/v1/alerts").with(jwt())).andExpect(status().isForbidden());
     }
     @Test void unsupportedFiltersAreRejected() throws Exception {
-        mvc.perform(get("/v1/alerts?status=active").with(jwt())).andExpect(status().isBadRequest());
+        mvc.perform(get("/v1/alerts?unsupported=active").with(jwt())).andExpect(status().isBadRequest());
         verifyNoInteractions(service);
     }
     @Test void acceptsPreflightOnlyForConfiguredOrigin() throws Exception {

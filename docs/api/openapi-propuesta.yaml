@@ -657,19 +657,40 @@ paths:
     get:
       operationId: listAbuseReports
       tags: [Moderación]
-      summary: Consultar la cola administrativa de reportes abiertos
+      summary: Consultar y buscar en la cola administrativa de moderación
       parameters:
+        - { name: state, in: query, schema: { type: string, enum: [open, resolved], default: open } }
+        - { name: search, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 800 } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
       responses:
         '200':
-          description: Cola limitada y ordenada por antigüedad; respuesta privada sin caché
+          description: Cola paginada ordenada por fecha e identificador. La vista de resueltos incluye descartes. Respuesta privada sin caché.
           content:
             application/json:
               schema:
-                type: array
-                items: { $ref: '#/components/schemas/AbuseReport' }
+                $ref: '#/components/schemas/ModerationQueuePage'
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /admin/moderation/reports/{id}:
+    get:
+      operationId: getModerationReport
+      tags: [Moderación]
+      summary: Consultar un reporte, su objetivo y su resolución
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Detalle administrativo privado sin caché
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ModerationReportDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/Unavailable' }
   /admin/moderation/decisions:
     get:
@@ -677,15 +698,16 @@ paths:
       tags: [Moderación]
       summary: Consultar el historial de decisiones administrativas
       parameters:
+        - { name: search, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 800 } }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
       responses:
         '200':
-          description: Historial limitado al administrador autenticado; respuesta privada sin caché
+          description: Historial ordenado por fecha e identificador. Respuesta privada sin caché.
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/ModerationDecision' }
+              schema: { $ref: '#/components/schemas/ModerationHistoryPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/Unavailable' }
@@ -698,7 +720,9 @@ paths:
         objetivo y la auditoría se confirman dentro de una única transacción. Si
         se incluye reportId, debe ser un reporte abierto del mismo objetivo. Para
         reportes de alerta también se permite suspender al autor denunciado.
-        No se permite suspender al último administrador activo.
+        Ninguna cuenta administradora se puede suspender. Suspender una cuenta
+        revoca sus sesiones de renovación. Descartar requiere un reporte abierto
+        y conserva el estado del objetivo.
       requestBody:
         required: true
         content:
@@ -710,7 +734,7 @@ paths:
                 targetType: { type: string, enum: [ALERT, ACCOUNT] }
                 targetId: { type: string, format: uuid }
                 reportId: { type: [string, 'null'], format: uuid }
-                action: { type: string, enum: [HIDE, RESTORE, SUSPEND, REACTIVATE] }
+                action: { type: string, enum: [HIDE, RESTORE, SUSPEND, REACTIVATE, DISMISS] }
                 reason: { type: string, minLength: 1, maxLength: 500 }
       responses:
         '204': { description: Acción y auditoría confirmadas; respuesta privada sin caché }
@@ -718,8 +742,107 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409':
+          description: El objetivo cambió, la transición no aplica o el reporte ya está resuelto
+          content:
+            application/problem+json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Problem'
+                  - type: object
+                    required: [code, detail]
+                    properties:
+                      code:
+                        type: string
+                        enum: [REPORT_ALREADY_RESOLVED, INVALID_TARGET_STATE, PROTECTED_ADMIN, MODERATION_TARGET_CHANGED]
+                      currentState:
+                        type: string
+                        enum: [active, suspended, visible, hidden, resolved]
+              example:
+                type: about:blank
+                title: Conflicto de moderación
+                status: 409
+                code: REPORT_ALREADY_RESOLVED
+                currentState: resolved
+                detail: El reporte ya fue resuelto. Consulta la decisión registrada.
         '503': { $ref: '#/components/responses/Unavailable' }
+  /admin/moderation/hidden-alerts:
+    get:
+      operationId: listHiddenAlerts
+      tags: [Moderación]
+      summary: Consultar alertas ocultas
+      parameters:
+        - { name: search, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 800 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200':
+          description: Respuesta administrativa privada sin caché
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ModerationHiddenAlertPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /admin/moderation/suspended-accounts:
+    get:
+      operationId: listSuspendedAccounts
+      tags: [Moderación]
+      summary: Consultar cuentas suspendidas
+      parameters:
+        - { name: search, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 800 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200':
+          description: Respuesta administrativa privada sin caché
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ModerationSuspendedAccountPage' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /admin/moderation/indicators:
+    get:
+      operationId: getModerationIndicators
+      tags: [Moderación]
+      summary: Consultar indicadores agregados
+      responses:
+        '200':
+          description: Respuesta administrativa privada sin caché
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ModerationIndicators' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+  /admin/moderation/decisions/{id}/reversal:
+    post:
+      operationId: reverseModerationDecision
+      tags: [Moderación]
+      summary: Revertir una única vez una decisión con una nueva entrada de auditoría
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '204': { description: Reversión registrada }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /admin/metrics:
     get:
       operationId: getAdminMetrics
@@ -892,6 +1015,51 @@ components:
         target: { $ref: '#/components/schemas/ModerationTarget' }
         reason: { type: string }
         createdAt: { type: string, format: date-time }
+    ModerationQueueReport:
+      allOf:
+        - $ref: '#/components/schemas/AbuseReport'
+        - type: object
+          required: [reporterAlias, targetLabel, status]
+          properties:
+            reporterAlias: { type: string }
+            targetLabel: { type: string }
+            status: { type: string, enum: [open, resolved, dismissed] }
+    ModerationQueuePage:
+      type: object
+      required: [items, nextCursor, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ModerationQueueReport' } }
+        nextCursor: { type: [string, 'null'] }
+        total: { type: integer, minimum: 0 }
+    ModerationReportDetail:
+      type: object
+      required: [report, owner, alert, decision, allowedActions]
+      properties:
+        report: { $ref: '#/components/schemas/ModerationQueueReport' }
+        owner:
+          type: [object, 'null']
+          required: [id, alias, role, state]
+          properties:
+            id: { type: string, format: uuid }
+            alias: { type: string }
+            role: { type: string, enum: [USER, ADMIN] }
+            state: { type: string, enum: [ACTIVE, SUSPENDED] }
+        alert:
+          oneOf:
+            - $ref: '#/components/schemas/Alert'
+            - type: 'null'
+        decision:
+          oneOf:
+            - allOf:
+                - $ref: '#/components/schemas/ModerationDecision'
+                - type: object
+                  required: [moderatorAlias]
+                  properties:
+                    moderatorAlias: { type: string }
+            - type: 'null'
+        allowedActions:
+          type: array
+          items: { type: string, enum: [HIDE, SUSPEND, DISMISS] }
     ModerationDecision:
       type: object
       required: [id, moderatorId, targetType, targetId, action, reason, createdAt]
@@ -901,9 +1069,92 @@ components:
         moderatorId: { type: string, format: uuid }
         targetType: { type: string, enum: [ALERT, ACCOUNT] }
         targetId: { type: string, format: uuid }
-        action: { type: string, enum: [HIDE, RESTORE, SUSPEND, REACTIVATE] }
+        action: { type: string, enum: [HIDE, RESTORE, SUSPEND, REACTIVATE, DISMISS] }
         reason: { type: string, maxLength: 500 }
         createdAt: { type: string, format: date-time }
+    ModerationDecisionSummary:
+      type: object
+      required: [id, action, reason, moderatorAlias, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        action: { type: string, enum: [HIDE, RESTORE, SUSPEND, REACTIVATE, DISMISS] }
+        reason: { type: string }
+        moderatorAlias: { type: string }
+        createdAt: { type: string, format: date-time }
+    ModerationHistoryEntry:
+      allOf:
+        - $ref: '#/components/schemas/ModerationDecision'
+        - type: object
+          required: [moderatorAlias, targetLabel, reverted, reversible]
+          properties:
+            moderatorAlias: { type: string }
+            targetLabel: { type: string }
+            reverses:
+              oneOf:
+                - $ref: '#/components/schemas/ModerationDecisionSummary'
+                - { type: 'null' }
+            reverted: { type: boolean }
+            reversible: { type: boolean }
+    ModerationRegistryPage:
+      type: object
+      required: [items, nextCursor, total]
+      properties:
+        items: { type: array }
+        nextCursor: { type: [string, 'null'] }
+        total: { type: integer, minimum: 0, format: int64 }
+    ModerationHistoryPage:
+      allOf:
+        - $ref: '#/components/schemas/ModerationRegistryPage'
+        - properties:
+            items: { type: array, items: { $ref: '#/components/schemas/ModerationHistoryEntry' } }
+    ModerationHiddenAlertPage:
+      allOf:
+        - $ref: '#/components/schemas/ModerationRegistryPage'
+        - properties:
+            items:
+              type: array
+              items:
+                type: object
+                required: [id, title, category, authorAlias, hiddenAt]
+                properties:
+                  id: { type: string, format: uuid }
+                  title: { type: string }
+                  category: { type: string }
+                  placeReference: { type: [string, 'null'] }
+                  authorAlias: { type: string }
+                  hiddenAt: { type: string, format: date-time }
+                  latestDecision:
+                    oneOf:
+                      - $ref: '#/components/schemas/ModerationDecisionSummary'
+                      - { type: 'null' }
+                  reversalDecisionId: { type: [string, 'null'], format: uuid }
+    ModerationSuspendedAccountPage:
+      allOf:
+        - $ref: '#/components/schemas/ModerationRegistryPage'
+        - properties:
+            items:
+              type: array
+              items:
+                type: object
+                required: [id, alias]
+                properties:
+                  id: { type: string, format: uuid }
+                  alias: { type: string }
+                  email: { type: [string, 'null'], format: email }
+                  suspendedAt: { type: [string, 'null'], format: date-time }
+                  latestDecision:
+                    oneOf:
+                      - $ref: '#/components/schemas/ModerationDecisionSummary'
+                      - { type: 'null' }
+                  reversalDecisionId: { type: [string, 'null'], format: uuid }
+    ModerationIndicators:
+      type: object
+      required: [openReports, resolvedReports, hiddenAlerts, suspendedAccounts]
+      properties:
+        openReports: { type: integer, minimum: 0, format: int64 }
+        resolvedReports: { type: integer, minimum: 0, format: int64 }
+        hiddenAlerts: { type: integer, minimum: 0, format: int64 }
+        suspendedAccounts: { type: integer, minimum: 0, format: int64 }
     ModerationTarget:
       type: object
       required: [type, id, ownerId]
@@ -963,7 +1214,7 @@ components:
     Alert:
       type: object
       additionalProperties: false
-      description: Vista para cuentas autorizadas; no expone clientReportId ni correo del autor.
+      description: Vista para cuentas autorizadas. El identificador local del reporte y el correo del autor son privados.
       required: [id, title, description, category, impact, severity, location, observedAt, authorAlias, receivedAt, expiresAt, status, photoStatus, stillActiveCount, noLongerActiveCount]
       properties:
         id: { type: string, format: uuid }
@@ -982,11 +1233,17 @@ components:
         receivedAt: { type: string, format: date-time }
         expiresAt: { type: string, format: date-time }
         status: { type: string, enum: [active, expired, closed] }
+        hidden: { type: boolean, description: Solo las cuentas ADMIN pueden recibir una alerta oculta o su evidencia. }
         photoStatus: { type: string, enum: [none, pending, available, rejected] }
         stillActiveCount: { type: integer, minimum: 0 }
         noLongerActiveCount: { type: integer, minimum: 0 }
         latestConfirmationAt: { type: [string, 'null'], format: date-time }
         closureReason: { type: [string, 'null'] }
+        isAuthor: { type: boolean }
+        myConfirmation:
+          oneOf:
+            - $ref: '#/components/schemas/Confirmation'
+            - type: 'null'
     AlertPage:
       type: object
       required: [items]

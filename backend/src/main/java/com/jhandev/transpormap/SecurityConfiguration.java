@@ -13,6 +13,7 @@ class SecurityConfiguration {
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http.authorizeHttpRequests(authorize -> authorize
                 .requestMatchers(HttpMethod.GET, "/v1/health").permitAll()
+                .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/icons/**", "/manifest.webmanifest", "/service-worker.js").permitAll()
                 .anyRequest().denyAll());
         http.exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(
                 (request, response, exception) -> response.sendError(HttpServletResponse.SC_UNAUTHORIZED)));

@@ -1,6 +1,7 @@
 package com.jhandev.transpormap.alert.api;
 
 import com.jhandev.transpormap.alert.GeoPoint;
+import com.jhandev.transpormap.alert.AlertSearch;
 import com.jhandev.transpormap.alert.persistence.AlertRepository;
 import com.jhandev.transpormap.identity.persistence.AccountRepository;
 import java.nio.charset.StandardCharsets;
@@ -23,42 +24,39 @@ public class NearbyAlertService {
         if (query == null || query.center()==null) throw new IllegalArgumentException("Centro obligatorio");
         int radius=query.radiusMeters()==null ? 20000 : query.radiusMeters();
         int limit=query.limit()==null ? 25 : query.limit();
-        if(radius<1 || radius>100000 || limit<1 || limit>100
-                || (query.status()!=null && !query.status().equals("active"))) {
+        if(limit<1 || limit>100) {
             throw new IllegalArgumentException("Filtro de cercanía no disponible o inválido");
         }
-        if(query.category()!=null) AlertCategoryMapper.fromApi(query.category());
-        if(query.severity()!=null) AlertFieldMapper.severity(query.severity());
+        var search=new AlertSearch(AlertSearch.WORLD,query.center(),null,
+                query.category(),query.severity(),query.status(),radius);
+        String identity=query.center().latitude()+"|"+query.center().longitude()+"|"+radius+"|"
+                +optional(query.category())+"|"+optional(query.severity())+"|"+optional(query.status())+"|";
         Instant before=null;UUID beforeId=null;
         if(query.cursor()!=null) {
             try {
                 if(query.cursor().length()>200) throw new IllegalArgumentException();
-                String[] fields=new String(Base64.getUrlDecoder().decode(query.cursor()),StandardCharsets.UTF_8).split("\\|",-1);
-                if(fields.length!=7 || !fields[0].equals(Double.toString(query.center().latitude()))
-                        || !fields[1].equals(Double.toString(query.center().longitude()))
-                        || !fields[2].equals(Integer.toString(radius))
-                        || !fields[3].equals(query.category()==null ? "~" : query.category())
-                        || !fields[4].equals(query.severity()==null ? "~" : query.severity())) throw new IllegalArgumentException();
-                before=Instant.parse(fields[5]);beforeId=UUID.fromString(fields[6]);
+                String decoded=new String(Base64.getUrlDecoder().decode(query.cursor()),StandardCharsets.UTF_8);
+                if(!decoded.startsWith(identity)) throw new IllegalArgumentException();
+                String[] fields=decoded.substring(identity.length()).split("\\|",-1);
+                if(fields.length!=2) throw new IllegalArgumentException();
+                before=Instant.parse(fields[0]);beforeId=UUID.fromString(fields[1]);
             } catch(RuntimeException e) { throw new IllegalArgumentException("Cursor inválido"); }
         }
         UUID account=accounts.findActive(jwt.getClaimAsString("iss"),jwt.getSubject())
                 .orElseThrow(AlertApplicationService.Forbidden::new).id();
         Instant asOf=clock.instant();
-        var records=query.category()==null && query.severity()==null
-                ? alerts.nearby(account,query.center(),radius,asOf,limit+1,before,beforeId)
-                : alerts.nearby(account,query.center(),radius,asOf,limit+1,before,beforeId,query.category(),query.severity());
+        var result=alerts.map(account,search,asOf,limit+1,before,beforeId);
+        var records=result.items();
         boolean more=records.size()>limit;
         var selected=more ? records.subList(0,limit) : records;
         String next=null;
         if(more) {
             var last=selected.getLast();
-            String cursor=query.center().latitude()+"|"+query.center().longitude()+"|"+radius+"|"
-                    +(query.category()==null ? "~" : query.category())+"|"+(query.severity()==null ? "~" : query.severity())
-                    +"|"+last.receivedAt()+"|"+last.id();
+            String cursor=identity+last.receivedAt()+"|"+last.id();
             next=Base64.getUrlEncoder().withoutPadding().encodeToString(cursor.getBytes(StandardCharsets.UTF_8));
         }
         var mapper=new AlertApplicationService(accounts,alerts,clock);
-        return new AlertApplicationService.Page(selected.stream().map(alert -> mapper.viewAt(alert,account,asOf)).toList(),next);
+        return new AlertApplicationService.Page(selected.stream().map(alert -> mapper.viewAt(alert,account,asOf)).toList(),next,result.total());
     }
+    private static String optional(String value) { return value==null ? "~" : value; }
 }

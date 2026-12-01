@@ -1,0 +1,61 @@
+.map-control-strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.8fr) auto;
+  align-items: center;
+  gap: .625rem;
+  width: 100%;
+  padding: .5rem;
+  border: 1px solid var(--cabina-line);
+  border-radius: var(--radius-control);
+  color: var(--cabina-ink);
+  background: var(--cabina-surface);
+}
+
+.map-heading h1 { margin: 0; font-size: 1.0625rem; line-height: 1.25; }
+.map-heading p { margin: .125rem 0 0; font-size: .75rem; line-height: 1.35; color: var(--cabina-muted); }
+.map-control-strip .map-filter-toggle {
+  display: none;
+  color: var(--cabina-brand-text);
+  background: var(--cabina-brand-soft);
+  border-color: var(--cabina-control-line);
+}
+.map-control-strip .map-filter-toggle:hover:not(:disabled) {
+  color: var(--cabina-brand-text);
+  background: var(--cabina-ground);
+  border-color: var(--cabina-control-line);
+}
+.map-control-strip .map-publish-button { width: auto; margin: 0; white-space: nowrap; }
+.map-control-strip .map-filter-bar { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: .5rem; }
+.map-control-strip .map-filter-bar label { min-width: 0; margin: 0; color: var(--cabina-ink); font-size: .75rem; }
+.map-control-strip .map-filter-bar select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  margin-top: .125rem;
+  padding: .25rem .375rem;
+  color: var(--cabina-ink);
+  background: var(--cabina-ground);
+  border-color: var(--cabina-control-line);
+}
+
+@media (max-width: 760px) {
+  .map-control-strip { grid-template-columns: minmax(0, 1fr) auto auto; gap: .375rem; }
+  .map-heading h1 { font-size: .9375rem; }
+  .map-heading p { font-size: .6875rem; }
+  .map-control-strip .map-filter-toggle { display: block; }
+  .map-control-strip :is(.map-filter-toggle, .map-publish-button, .map-filter-bar select) {
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: .5rem;
+  }
+  .map-control-strip .map-filter-bar {
+    display: none;
+    grid-row: 2;
+    grid-column: 1 / -1;
+    grid-template-columns: 1fr;
+    padding-top: .375rem;
+    border-top: 1px solid var(--cabina-line);
+  }
+  .map-control-strip .map-filter-bar[data-expanded="true"] { display: grid; }
+}

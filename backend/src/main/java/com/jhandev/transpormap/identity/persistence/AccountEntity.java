@@ -36,6 +36,14 @@ class AccountEntity {
         this.alias = alias;
     }
 
+    AccountRepository.ModerationAccount moderationView() {
+        return new AccountRepository.ModerationAccount(role, state);
+    }
+
+    void setSuspended(boolean suspended) {
+        state = suspended ? "SUSPENDED" : "ACTIVE";
+    }
+
     AccountRepository.Account view() {
         return new AccountRepository.Account(id, alias, role);
     }

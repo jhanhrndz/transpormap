@@ -2,6 +2,7 @@ package com.jhandev.transpormap.alert.persistence;
 
 import com.jhandev.transpormap.alert.CreateAlertCommand;
 import com.jhandev.transpormap.alert.GeoPoint;
+import com.jhandev.transpormap.alert.AlertSearch;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
@@ -12,12 +13,14 @@ public interface AlertRepository {
     record Created(UUID id, boolean created) {}
 
     record PhotoMetadata(String key, int size, String sha256) {}
+    record ModerationAlert(UUID authorId, Instant hiddenAt) {}
+    record MapResult(List<VisibleAlert> items,long total) {}
 
     record VisibleAlert(UUID id, String title, String description, String category, String impact,
             String severity, GeoPoint location, Instant observedAt, String roadName, GeoPoint segmentStart,
             GeoPoint segmentEnd, String authorAlias, Instant receivedAt, Instant expiresAt, Instant closedAt,
             String photoStatus, long stillActiveCount, long noLongerActiveCount, Instant latestConfirmationAt,
-            UUID authorId, String myConfirmation, Instant myConfirmationAt, String placeReference) {
+            UUID authorId, String myConfirmation, Instant myConfirmationAt, String placeReference, boolean hidden) {
         public VisibleAlert(UUID id, String title, String description, String category, String impact,
                 String severity, GeoPoint location, Instant observedAt, String roadName, GeoPoint segmentStart,
                 GeoPoint segmentEnd, String authorAlias, Instant receivedAt, Instant expiresAt, Instant closedAt,
@@ -25,7 +28,7 @@ public interface AlertRepository {
                 UUID authorId, String myConfirmation, Instant myConfirmationAt) {
             this(id, title, description, category, impact, severity, location, observedAt, roadName, segmentStart,
                     segmentEnd, authorAlias, receivedAt, expiresAt, closedAt, photoStatus, stillActiveCount,
-                    noLongerActiveCount, latestConfirmationAt, authorId, myConfirmation, myConfirmationAt, null);
+                    noLongerActiveCount, latestConfirmationAt, authorId, myConfirmation, myConfirmationAt, null, false);
         }
     }
 
@@ -47,6 +50,8 @@ public interface AlertRepository {
     Optional<VisibleAlert> findVisible(UUID account, UUID id) throws SQLException;
     boolean attachPhoto(UUID account, UUID alertId, String key, int size, String sha256) throws SQLException;
     Optional<PhotoMetadata> photo(UUID account, UUID alertId) throws SQLException;
+    Optional<ModerationAlert> lockForModeration(UUID id);
+    void setHiddenAt(UUID id, Instant hiddenAt);
 
     List<VisibleAlert> listVisible(UUID account, int limit) throws SQLException;
 
@@ -60,4 +65,9 @@ public interface AlertRepository {
 
     List<VisibleAlert> nearby(UUID account, GeoPoint center, int radiusMeters, Instant now, int limit, Instant before,
             UUID beforeId, String category, String severity) throws SQLException;
+
+    default MapResult map(UUID account, AlertSearch search, Instant now, int limit) throws SQLException {
+        return map(account,search,now,limit,null,null);
+    }
+    MapResult map(UUID account, AlertSearch search, Instant now, int limit, Instant before, UUID beforeId) throws SQLException;
 }

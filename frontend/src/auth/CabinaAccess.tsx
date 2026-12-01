@@ -1,17 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CabinaButton, CabinaField, CabinaPanel, CabinaStatus } from '../design/Cabina';
 import { authErrorMessage, type AuthController, type AuthStatus } from './localSession';
+import { useFeedback } from '../app/Feedback';
 import './cabina-access.css';
 
 type Theme = 'light' | 'dark';
 
-export function CabinaAccess({ auth, status, theme, onThemeChange, cleanupNotice, onDismissNotice }: {
+export function CabinaAccess({ auth, status, theme, onThemeChange }: {
   auth?: AuthController;
   status: AuthStatus;
   theme: Theme;
   onThemeChange: () => void;
-  cleanupNotice: string;
-  onDismissNotice: () => void;
 }) {
   return <div className="cabina-access cabina-tokens" data-cabina-theme={theme}>
     <a className="cabina-skip" href="#inicio">Ir al contenido</a>
@@ -30,12 +29,8 @@ export function CabinaAccess({ auth, status, theme, onThemeChange, cleanupNotice
       </div>
     </header>
     <main className="cabina-access-container cabina-access-main" id="inicio" tabIndex={-1}>
-      {cleanupNotice && <div className="cabina-access-notice">
-        <CabinaStatus state="error">{cleanupNotice}</CabinaStatus>
-        <CabinaButton onClick={onDismissNotice}>Entendido</CabinaButton>
-      </div>}
       <div className="cabina-access-form">
-        {auth && status === 'ready' ? <Credentials auth={auth} />
+        {auth && (status === 'ready' || status === 'expired') ? <Credentials auth={auth} expired={status === 'expired'} />
           : auth ? <SessionCheck auth={auth} status={status} />
           : <CabinaStatus state="empty">El acceso a la cuenta aún no está disponible.</CabinaStatus>}
       </div>
@@ -63,9 +58,10 @@ function SessionCheck({ auth, status }: { auth: AuthController; status: AuthStat
   </CabinaPanel>;
 }
 
-function Credentials({ auth }: { auth: AuthController }) {
+function Credentials({ auth, expired }: { auth: AuthController; expired: boolean }) {
+  const notify = useFeedback();
   const [status, setStatus] = useState<'ready' | 'loading' | 'success'>('ready');
-  const [error, setError] = useState('');
+  const announcedExpiry = useRef(false);
   const [register, setRegister] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const changedView = useRef(false);
@@ -75,6 +71,11 @@ function Credentials({ auth }: { auth: AuthController }) {
     if (changedView.current) heading.current?.focus();
   }, [register]);
 
+  useEffect(() => {
+    if (expired && !announcedExpiry.current) notify('error', 'No pudimos renovar tu sesión. Vuelve a iniciar sesión.');
+    announcedExpiry.current = expired;
+  }, [expired, notify]);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
@@ -82,13 +83,12 @@ function Credentials({ auth }: { auth: AuthController }) {
     const email = String(values.get('email') ?? '');
     const password = String(values.get('password') ?? '');
     setStatus('loading');
-    setError('');
     try {
       if (register) await auth.signUp(email, password, String(values.get('alias') ?? ''));
       else await auth.signIn(email, password);
       setStatus('success');
     } catch (failure) {
-      setError(authErrorMessage(failure));
+      notify('error', authErrorMessage(failure));
       setStatus('ready');
     }
   }
@@ -104,15 +104,13 @@ function Credentials({ auth }: { auth: AuthController }) {
           autoComplete={register ? 'new-password' : 'current-password'} minLength={register ? 12 : undefined} maxLength={128}
           hint={register ? 'Usa al menos 12 caracteres.' : undefined} required />
       </fieldset>
-      {status === 'loading' && <CabinaStatus state="loading">{register ? 'Creando cuenta…' : 'Comprobando credenciales…'}</CabinaStatus>}
-      {status === 'success' && <CabinaStatus state="success">Acceso verificado. Abriendo TransporMap…</CabinaStatus>}
-      {error && <CabinaStatus state="error">{error}</CabinaStatus>}
       <div className="cabina-credentials-actions">
-        <CabinaButton type="submit" variant="primary" disabled={busy}>{register ? 'Crear cuenta' : 'Iniciar sesión'}</CabinaButton>
+        <CabinaButton type="submit" variant="primary" disabled={busy} aria-busy={busy}>
+          {status === 'success' ? 'Abriendo TransporMap…' : status === 'loading' ? (register ? 'Creando cuenta…' : 'Comprobando credenciales…') : (register ? 'Crear cuenta' : 'Iniciar sesión')}
+        </CabinaButton>
         <CabinaButton disabled={busy} onClick={() => {
           changedView.current = true;
           setRegister(current => !current);
-          setError('');
         }}>{register ? 'Volver a iniciar sesión' : 'Crear una cuenta'}</CabinaButton>
       </div>
     </form>
