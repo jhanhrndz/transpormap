@@ -171,3 +171,7 @@ Pop-Location
 ```
 
 GitHub Actions en `.github/workflows/ci.yml` está configurado para ejecutar pruebas unitarias, pruebas de interfaz en Chrome, compilación del cliente y verificación de Spring Boot con Testcontainers/PostGIS. El recorrido real contra Compose se ejecuta localmente con `npm.cmd run test:browser:live` y queda pendiente de incorporar al workflow.
+
+## Historia del proyecto
+
+TransporMap comenzó como una aplicación Java de escritorio con Swing, Ant y Oracle. Esta versión conserva la idea de alertas comunitarias para transportistas y la transforma en una aplicación web con Spring Boot, React y PostgreSQL/PostGIS. El proyecto original permanece disponible en el historial de Git.
