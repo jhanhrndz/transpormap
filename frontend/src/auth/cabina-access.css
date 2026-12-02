@@ -98,6 +98,25 @@
   gap: var(--cabina-space-2);
 }
 
+.cabina-password { position: relative; }
+.cabina-password input { padding-inline-end: 3.5rem; }
+.cabina-password-toggle {
+  position: absolute;
+  inset-inline-end: .25rem;
+  top: 1.5rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: .4rem;
+  background: transparent;
+  color: var(--cabina-ink);
+  cursor: pointer;
+}
+.cabina-password-toggle svg { width: 1.3rem; height: 1.3rem; }
+.cabina-password-toggle:focus-visible { outline: 2px solid var(--cabina-primary); outline-offset: 2px; }
+
 .cabina-access-footer {
   display: flex;
   justify-content: space-between;

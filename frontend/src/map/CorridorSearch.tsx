@@ -5,7 +5,7 @@ import { withinColombiaView } from './mapLocation';
 
 type End = 'A' | 'B';
 
-export function CorridorSearch({ onSearch }: { onSearch: (corridor: AlertCorridor, form: HTMLFormElement) => void }) {
+export function CorridorSearch({ onSearch, fallbackPoints }: { onSearch: (corridor: AlertCorridor, form: HTMLFormElement) => void; fallbackPoints: AlertPoint[] }) {
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const fields = useRef<HTMLFormElement>(null);
@@ -56,7 +56,7 @@ export function CorridorSearch({ onSearch }: { onSearch: (corridor: AlertCorrido
     <div className="section-heading"><h2 id={title}>Elegir el punto {editing}</h2>
       <button type="button" className="secondary" onClick={() => dialog.current?.close()}>Cerrar</button>
     </div>
-    {editing && <AlertLocationPicker purpose="corridor" point={point} onPointChange={setPoint}
+    {editing && <AlertLocationPicker purpose="corridor" point={point} fallbackPoints={fallbackPoints} onPointChange={setPoint}
       onLocatingChange={setLocating} disabled={false} />}
     <button type="button" className="primary" onClick={selectPoint} disabled={!point || locating}>Usar este punto</button>
   </dialog></>;

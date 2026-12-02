@@ -18,7 +18,7 @@ export function createSubmissionCoordinator(store: Store, lock: Lock) {
         try {
           const result = await work(Object.freeze({ body: previous.body, idempotencyKey: previous.idempotencyKey }));
           if (result.kind === 'accepted' && result.alertId) {
-            await store.markAccepted(identity, reportId, result.alertId);
+            await store.markAccepted(identity, reportId, result.alertId, previous.idempotencyKey);
             return { status: 'accepted' as const };
           }
           if (result.kind === 'rejected') {

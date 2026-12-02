@@ -97,7 +97,8 @@ test('publicar un pendiente al volver la conexión conserva Mis reportes', async
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).click();
   const pending = page.locator('.pending-report').filter({ hasText: title });
   expect((await submission).status()).toBe(201);
-  await expect(pending).toContainText('alerta enviada');
+  await expect(pending).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Mis reportes' }).getByRole('heading', { name: title, exact: true })).toHaveCount(1);
   await section(page, 'Mis reportes', 'mine');
   console.assertClean();
 });

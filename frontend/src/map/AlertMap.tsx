@@ -57,7 +57,7 @@ export function AlertMap({ alerts, viewTarget, onViewCenter, onViewport, onOpenA
       const stored = restoreMapView();
       const initial = stored ?? colombiaCenter;
       map = leaflet.map(container.current, {
-        scrollWheelZoom: false, zoomAnimation: false, minZoom: 3, maxBounds: [[-85, -180], [85, 180]],
+        scrollWheelZoom: true, zoomAnimation: false, minZoom: 3, maxBounds: [[-85, -180], [85, 180]],
       })
         .setView([initial.latitude, initial.longitude], stored?.zoom ?? 5);
       const activeMap = map;

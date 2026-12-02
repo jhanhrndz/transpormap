@@ -7,6 +7,24 @@ const cajamarca = { latitude: 4.447, longitude: -75.432 };
 const cajamarcaReport = '22000000-0000-4000-8000-000000000001';
 const corridor = { start: { latitude: 4.447, longitude: -75.48 }, end: { latitude: 4.447, longitude: -75.38 } };
 
+test('centra el selector del trayecto en la ubicación ya autorizada', async ({ page, context }) => {
+  await context.setGeolocation(cajamarca);
+  await context.grantPermissions(['geolocation']);
+  await page.goto('/');
+  await page.getByLabel('Correo electrónico').fill('transportista@demo.invalid');
+  await page.getByLabel('Contraseña', { exact: true }).fill('RutaDemo-2026!');
+  await page.getByRole('button', { name: 'Iniciar sesión', exact: true }).click();
+  await page.getByText('Buscar por cercanía o trayecto', { exact: true }).click();
+  await page.getByRole('button', { name: 'Elegir A en el mapa' }).click();
+  const picker = page.getByRole('dialog', { name: 'Elegir el punto A' });
+  const tile = picker.locator('.leaflet-tile').first();
+  await expect.poll(() => tile.getAttribute('src').then(src => src && new URL(src).pathname.split('/')[1])).toBe('8');
+  await picker.getByRole('button', { name: 'Pin de ubicación' }).press('Enter');
+  await picker.getByRole('button', { name: 'Usar este punto' }).click();
+  await expect(page.getByLabel('Latitud A')).toHaveValue(cajamarca.latitude.toFixed(6));
+  await expect(page.getByLabel('Longitud A')).toHaveValue(cajamarca.longitude.toFixed(6));
+});
+
 function waitForSearch(page: Page, path: string, kind: 'center' | 'corridor') {
   return page.waitForResponse(response => {
     if (new URL(response.url()).pathname !== path || response.request().method() !== 'POST') return false;

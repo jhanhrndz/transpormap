@@ -825,8 +825,8 @@ test('queues a report offline and sends it after reconnecting', async ({ page })
   await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Conductor', role: 'user' } }));
   await page.getByRole('button', { name: 'Revalidar conexión' }).click();
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
-  await expect(page.locator('.pending-report').filter({ hasText: 'Reporte en cola' })).toContainText('alerta enviada');
-  expect(posts).toBe(1);
+  await expect.poll(() => posts).toBe(1);
+  await expect(page.locator('.pending-report').filter({ hasText: 'Reporte en cola' })).toHaveCount(0);
 });
 
 test('keeps an automatic offline report saved when the server rate limits it', async ({ page }) => {

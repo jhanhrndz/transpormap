@@ -6,6 +6,7 @@
 
 ### Estado reanudable
 
+- **H9 verificado localmente** · Contraseña accesible (`d1252c4`), zoom y selector de trayecto (`ad29995`), reconciliación offline e indicador de conexión. Backend: 145 unitarias y 50 integraciones verdes en `%TEMP%/transpormap-h9-awake-verify.log`. Frontend: 108 unitarias, build, 82 pruebas visuales y 27 recorridos reales verdes; rueda, pellizco, posición y contraseña se verificaron contra 5173. Chrome DevTools se restableció tras reiniciar Codex: comprobó el control de contraseña, la red, consola, ancho móvil e indicador al perder conexión. Se retiró el Compose efímero y se conserva el principal. CI remoto y publicación pendientes del propietario; no se hizo push ni despliegue.
 - **R1.3** · Mapa compacto, continuidad del pin y su foco, avisos con pausa y cierre, navegación estable, validación del formulario de moderación y conflictos claros. El acceso sin cookie devuelve 401 sin gastar la cuota de renovación. Commits locales `45a9de0`, `fc5be53`, `528387e`, `b9b734a`, `9610eaf`.
 - **R2.1** · Moderación usa JPA con bloqueos de fila y auditoría transaccional. Se retiró la purga y se conservaron las migraciones históricas. Commits `9f4ac7a`, `cdae5c4`.
 - **R2.2** · Cola y detalle, búsqueda y decisiones con auditoría. Un reporte concurrente recibe el estado vigente. Suspender revoca familias de sesión y se mantiene el acceso a alertas ocultas solo para ADMIN. Commits `dd57364`, `1f07fe4`.

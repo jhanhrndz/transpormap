@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Map as LeafletMap, Marker } from 'leaflet';
 import { colombiaOutline } from './colombiaOutline';
-import { colombiaCenter, withinColombiaView } from './mapLocation';
+import { colombiaCenter, devicePosition, withinColombiaOutline, withinColombiaView } from './mapLocation';
 import 'leaflet/dist/leaflet.css';
 import '../design/cabina.css';
 import './alert-location-picker.css';
@@ -13,6 +13,7 @@ const steps = { ArrowUp: [1, 0], ArrowDown: [-1, 0], ArrowLeft: [0, -1], ArrowRi
 
 type Props = {
   purpose?: 'report' | 'corridor';
+  fallbackPoints?: LocationPoint[];
   point: LocationPoint | null;
   disabled: boolean;
   onPointChange: (point: LocationPoint) => void;
@@ -65,7 +66,7 @@ export function AlertLocationPicker(props: Props) {
     void import('leaflet').then(L => {
       if (disposed || !element.current) return;
       const initial = current.current.point ?? colombiaCenter;
-      const map = L.map(element.current, { scrollWheelZoom: false, zoomAnimation: false })
+      const map = L.map(element.current, { scrollWheelZoom: true, zoomAnimation: false })
         .setView([initial.latitude, initial.longitude], current.current.point ? 13 : 5);
       mapRef.current = map;
       const outline = map.createPane('colombia-outline');
@@ -84,6 +85,21 @@ export function AlertLocationPicker(props: Props) {
         icon: L.divIcon({ className: 'placement-marker', html: '<span aria-hidden="true"></span>', iconSize: [44, 44], iconAnchor: [22, 38] }),
       }).addTo(map);
       markerRef.current = marker;
+      if (current.current.purpose === 'corridor' && !current.current.point) {
+        let moved = false;
+        const points = (current.current.fallbackPoints ?? []).filter(withinColombiaOutline);
+        if (points.length) {
+          map.fitBounds(L.latLngBounds(points.map(point => [point.latitude, point.longitude])), { maxZoom: 8, animate: false });
+          marker.setLatLng(map.getCenter());
+        }
+        map.on('dragstart zoomstart', () => { moved = true; });
+        const sequence = request.current;
+        void devicePosition(true).then(point => {
+          if (disposed || moved || request.current !== sequence || !point || !withinColombiaOutline(point)) return;
+          map.setView([point.latitude, point.longitude], 8, { animate: false });
+          marker.setLatLng([point.latitude, point.longitude]);
+        });
+      }
       const pin = marker.getElement();
       pin?.setAttribute('aria-label', 'Pin de ubicación');
       pin?.setAttribute('aria-describedby', descriptionId);

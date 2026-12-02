@@ -19,6 +19,7 @@ TransporMap es la refactorización del proyecto Java de escritorio original para
 - Panel ADMIN con cola de reportes, alertas ocultas, cuentas suspendidas e historial. La búsqueda y los indicadores consultan PostgreSQL. Ocultar retira la alerta de la vista del transportista. Suspender impide el acceso y revoca las sesiones de la cuenta. Una reversión agrega una decisión enlazada al historial.
 - Spring Boot con seguridad propia, JWT de acceso y refresh rotatorio. PostgreSQL/PostGIS, Flyway y persistencia JPA para cuentas y alertas.
 - PWA instalable: consulta las últimas alertas guardadas sin conexión e indica su antigüedad. Los reportes creados offline conservan su hora de observación y se envían automáticamente al recuperar la conexión, con una clave de idempotencia. Las fotos requieren conexión. Al cerrar la sesión se avisa antes de eliminar los reportes pendientes del dispositivo.
+- El indicador de la barra combina el estado del navegador con comprobaciones periódicas de `/v1/health`: muestra si el servidor responde y cuántos reportes esperan envío. Un resultado negativo también puede indicar que el servidor está temporalmente fuera de servicio. El mapa permite zoom con rueda o gesto táctil.
 
 ## Arquitectura y documentación
 

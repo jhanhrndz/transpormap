@@ -14,7 +14,7 @@ let factory: IDBFactory;
 beforeEach(() => { factory = new IDBFactory(); });
 
 describe('IndexedDB submission store', () => {
-  it('keeps a recovered online submission visible after an uncertain response', async () => {
+  it('removes a recovered automatic submission when the server confirms it', async () => {
     const store = createSubmissionStore(factory, 'recovered-online', IDBKeyRange);
     await store.save(account, prepared, undefined, true, false);
     await store.claim(account, 'report-1');
@@ -22,7 +22,17 @@ describe('IndexedDB submission store', () => {
     await store.retryAutomatic(account, 'report-1');
     await store.claim(account, 'report-1');
     await store.markAccepted(account, 'report-1', 'server-alert-1');
-    expect(await store.listPending(account)).toMatchObject([{ status: 'accepted', showSent: true }]);
+    expect(await store.listPending(account)).toEqual([]);
+    expect(await store.get(account, 'report-1')).toBeUndefined();
+  });
+  it('does not remove a pending submission for a different idempotency key', async () => {
+    const store = createSubmissionStore(factory, 'key-check', IDBKeyRange);
+    await store.save(account, prepared, undefined, true);
+    await store.claim(account, 'report-1');
+    await expect(store.markAccepted(account, 'report-1', 'server-alert-1', 'wrong-key')).rejects.toThrow();
+    expect((await store.get(account, 'report-1'))?.status).toBe('sending');
+    await store.markAccepted(account, 'report-1', 'server-alert-1', prepared.idempotencyKey);
+    expect(await store.get(account, 'report-1')).toBeUndefined();
   });
   it('retains the exact request and separates records by their composite key', async () => {
     const first = createSubmissionStore(factory, 'test');

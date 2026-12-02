@@ -72,6 +72,37 @@ function AppContent({ sessionSource = unavailableSession, authController, apiBas
     return () => window.removeEventListener('online', reconnect);
   }, [offlineSession, authController]);
   const session = onlineSession ?? offlineSession;
+  const [pendingCount, setPendingCount] = useState(0);
+  const [connected, setConnected] = useState(() => navigator.onLine);
+  const connectionKnown = useRef(false);
+  const lastConnection = useRef(connected);
+  useEffect(() => {
+    let disposed = false;
+    let active: AbortController | undefined;
+    const check = async () => {
+      active?.abort();
+      const controller = new AbortController();
+      active = controller;
+      const timer = window.setTimeout(() => controller.abort(), 5000);
+      let available = false;
+      try {
+        if (navigator.onLine) available = (await fetch('/v1/health', { cache: 'no-store', signal: controller.signal })).ok;
+      } catch { /* A failed health check means the server cannot currently be reached. */ }
+      finally { window.clearTimeout(timer); }
+      if (disposed || active !== controller) return;
+      if (session && connectionKnown.current && lastConnection.current !== available) notify(available ? 'success' : 'error', available
+        ? 'Conexión recuperada. Se enviarán los reportes pendientes.'
+        : 'Sin conexión: tus reportes se guardarán y se enviarán al volver.');
+      connectionKnown.current = true;
+      lastConnection.current = available;
+      setConnected(available);
+    };
+    void check();
+    const timer = window.setInterval(check, 30000);
+    window.addEventListener('online', check);
+    window.addEventListener('offline', check);
+    return () => { disposed = true; active?.abort(); window.clearInterval(timer); window.removeEventListener('online', check); window.removeEventListener('offline', check); };
+  }, [notify, session?.issuer, session?.subject]);
   const [signOutInProgress, setSignOutInProgress] = useState(false);
   const [offlineSignOut, setOfflineSignOut] = useState<Confirmation | null>(null);
   const [accountProfile, setAccountProfile] = useState<{ ownerKey: string; profile: Profile | null }>();
@@ -103,6 +134,7 @@ function AppContent({ sessionSource = unavailableSession, authController, apiBas
       <a className="brand" href="#map" aria-label="TransporMap, mapa"><img className="brand-mark" src="/icons/transpormap-icon.svg" alt="" /><strong>TransporMap</strong></a>
       <p className="safety desktop-safety"><strong>Por tu seguridad:</strong> no interactúes con la pantalla mientras conduces.</p>
       <div className="topbar-tools">
+        <span className="connection-indicator" role="status"><span aria-hidden="true" data-online={connected} />{connected ? 'En línea' : 'Sin conexión'}{pendingCount > 0 ? ` · ${pendingCount} pendiente${pendingCount === 1 ? '' : 's'}` : ''}</span>
         <button className="theme-toggle" type="button" onClick={toggleTheme} aria-label={`Cambiar a modo ${theme === 'dark' ? 'claro' : 'oscuro'}`}>{theme === 'dark' ? '☼ Claro' : '◐ Oscuro'}</button>
         {offlineSession && !onlineSession && <button type="button" className="secondary" onClick={() => setOfflineSignOut({
           title: 'Cerrar acceso offline',
@@ -124,15 +156,16 @@ function AppContent({ sessionSource = unavailableSession, authController, apiBas
     <main className="shell authenticated-shell" id="inicio" tabIndex={-1}>
       <p className="safety"><strong>Por tu seguridad:</strong> No interactúes con la pantalla mientras conduces. Detente en un lugar seguro.</p>
       {signOutInProgress ? <section className="entry" role="status"><h1>Cerrando sesión</h1><p>Limpiando la copia privada y aplicando la decisión sobre los reportes guardados.</p></section> :
-        session && <AccountGate key={ownerKey} session={session} sessionSource={sessionSource} apiBaseUrl={apiBaseUrl} onAccountProfile={setAccountProfile} />}
+        session && <AccountGate key={ownerKey} session={session} sessionSource={sessionSource} apiBaseUrl={apiBaseUrl} onAccountProfile={setAccountProfile} onPendingCount={setPendingCount} />}
     </main>
     {offlineSignOut && <ConfirmationDialog confirmation={offlineSignOut} onClose={() => setOfflineSignOut(null)} />}
   </RequestTransport>;
 }
 
-function AccountGate({ session, sessionSource, apiBaseUrl, onAccountProfile }: {
+function AccountGate({ session, sessionSource, apiBaseUrl, onAccountProfile, onPendingCount }: {
   session: AuthSession; sessionSource: SessionSource; apiBaseUrl?: string;
   onAccountProfile: (identity: { ownerKey: string; profile: Profile | null }) => void;
+  onPendingCount: (count: number) => void;
 }) {
   const transport = useContext(RequestTransport);
   const [state, setState] = useState<'loading' | 'ready' | 'offline' | 'expired' | 'denied' | 'error'>('loading');
@@ -200,7 +233,7 @@ function AccountGate({ session, sessionSource, apiBaseUrl, onAccountProfile }: {
     return () => { active = false; };
   }, [apiBaseUrl, session.accessToken, attempt, owner.issuer, owner.subject, offlineStore, denyAccess]);
   if ((state === 'ready' || state === 'offline') && profile) return <>
-    <Workspace session={session} sessionSource={sessionSource} apiBaseUrl={apiBaseUrl} profile={profile} onProfileSaved={setProfile} profileAlias={profile.alias} profileRole={state === 'offline' ? 'user' : profile.role} offlineMode={state === 'offline'} offlineSnapshot={offlineSnapshot} onOfflineSnapshot={setOfflineSnapshot} onOfflineExpired={expireOfflineAccess} onDenied={denyAccess} onRevalidate={revalidate} />
+    <Workspace session={session} sessionSource={sessionSource} apiBaseUrl={apiBaseUrl} profile={profile} onProfileSaved={setProfile} profileAlias={profile.alias} profileRole={state === 'offline' ? 'user' : profile.role} offlineMode={state === 'offline'} offlineSnapshot={offlineSnapshot} onOfflineSnapshot={setOfflineSnapshot} onOfflineExpired={expireOfflineAccess} onDenied={denyAccess} onRevalidate={revalidate} onPendingCount={onPendingCount} />
   </>;
   if (state === 'denied') return <section className="entry" role="alert"><h1>Tu cuenta no tiene permiso</h1><p>Cierra sesión desde la barra superior e inicia con otra cuenta, o vuelve a comprobar el acceso.</p><button className="secondary" type="button" onClick={revalidate}>Reintentar comprobación</button></section>;
   if (state === 'expired') return <section className="entry" role="alert"><h1>La sesión offline venció</h1><p>Conéctate a internet y vuelve a validar la cuenta para consultar datos y enviar reportes guardados.</p><button className="secondary" onClick={() => { setState('loading'); setAttempt(value => value + 1); }}>Reintentar validación</button></section>;
@@ -319,10 +352,10 @@ function sectionFromUrl(role: Profile['role']): WorkspaceSection {
   return sections.includes(requested as WorkspaceSection) ? requested as WorkspaceSection : role === 'admin' ? 'overview' : 'map';
 }
 
-function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved, profileAlias, profileRole, offlineMode, offlineSnapshot, onOfflineSnapshot, onOfflineExpired, onDenied, onRevalidate }: {
+function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved, profileAlias, profileRole, offlineMode, offlineSnapshot, onOfflineSnapshot, onOfflineExpired, onDenied, onRevalidate, onPendingCount }: {
   session: AuthSession; sessionSource: SessionSource; apiBaseUrl?: string; profile: Profile; onProfileSaved: (profile: Profile) => void; profileAlias: string; profileRole: Profile['role'];
   offlineMode: boolean; offlineSnapshot: OfflineSnapshot | null; onOfflineSnapshot: (snapshot: OfflineSnapshot | null) => void;
-  onOfflineExpired: () => void; onDenied: () => void; onRevalidate: () => void;
+  onOfflineExpired: () => void; onDenied: () => void; onRevalidate: () => void; onPendingCount: (count: number) => void;
 }) {
   const transport = useContext(RequestTransport);
   const [activeSection, setActiveSection] = useState<WorkspaceSection>(() => sectionFromUrl(profileRole));
@@ -364,6 +397,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
 
   const [filters, setFilters] = useState<AlertFilters>({});
   const [pending, setPending] = useState<StoredSubmission[] | null>(null);
+  useEffect(() => { onPendingCount(pending?.filter(record => ['prepared', 'sending', 'uncertain'].includes(record.status)).length ?? 0); }, [pending, onPendingCount]);
   const [storageError, setStorageError] = useState(false);
   const [locating, setLocating] = useState(false);
   const [reportPoint, setReportPoint] = useState<LocationPoint | null>(null);
@@ -485,7 +519,15 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
             timer = window.setTimeout(() => { if (!cancelled) void refreshPending(); }, 2000);
             return;
           }
-          if (!cancelled && attempt.value.status === 'accepted') notify('success', 'Reporte enviado automáticamente.');
+          if (attempt.value.status === 'accepted') {
+            const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('transpormap-submissions');
+            channel?.postMessage({ type: 'accepted', issuer: owner.issuer, subject: owner.subject });
+            channel?.close();
+            if (!cancelled) {
+              setVersion(value => value + 1);
+              notify('success', 'Reporte enviado automáticamente.');
+            }
+          }
           if (!cancelled && attempt.value.status === 'rejected') notify('error', 'El servidor rechazó el reporte guardado. Revisa su estado en Mis reportes.');
         } catch (error) {
           if (error instanceof ApiError && (error.status === 401 || error.status === 403)) { if (!cancelled) onDenied(); return; }
@@ -531,6 +573,17 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
       setStorageError(false);
     } catch { setPending(null); setStorageError(true); }
   }
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('transpormap-submissions');
+    channel.onmessage = event => {
+      if (!['accepted', 'saved'].includes(event.data?.type) || event.data.issuer !== session.issuer || event.data.subject !== session.subject) return;
+      void refreshPending();
+      if (event.data.type === 'accepted') setVersion(value => value + 1);
+    };
+    return () => channel.close();
+  }, [session.issuer, session.subject]);
 
   useEffect(() => {
     let active = true;
@@ -666,6 +719,9 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
       }
       const store = createSubmissionStore();
       await store.save(owner, prepared, undefined, true, offlineMode || usingCachedFeed || !browserOnline);
+      const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('transpormap-submissions');
+      channel?.postMessage({ type: 'saved', issuer: owner.issuer, subject: owner.subject });
+      channel?.close();
       saved = true;
       const reportId = (JSON.parse(prepared.body) as { clientReportId: string }).clientReportId;
       if (offlineMode || usingCachedFeed || !browserOnline) {
@@ -881,7 +937,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
         </div>
         <button type="submit" className="secondary" disabled={locatingSearch}>Buscar alertas cercanas</button>
       </form>
-      <CorridorSearch onSearch={searchCorridor} />
+      <CorridorSearch onSearch={searchCorridor} fallbackPoints={(mapQuery.result?.items ?? alerts).flatMap(alert => alert.location ? [alert.location] : [])} />
       {(nearbyCenter || corridor) && <button type="button" className="secondary" onClick={event => {
         feedGeneration.current++;
         setViewTarget({ kind: 'colombia' });
@@ -1023,7 +1079,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
           onDecision={() => setVersion(value => value + 1)} />}
       {activeSection === 'profile' && <section className="profile-screen panel"><div className="profile-intro"><span className="avatar avatar-large">{profileAlias.slice(0, 1).toUpperCase()}</span><div><p className="eyebrow">Cuenta TransporMap</p><h2>{profileAlias}</h2><p>{profileRole === 'admin' ? 'Administrador y moderador' : 'Transportista registrado'}</p></div></div>{!offlineMode && <ProfileSettings session={session} profile={profile} apiBaseUrl={apiBaseUrl} onSaved={onProfileSaved} onDenied={onDenied} />}
         <ProfileReputation apiBaseUrl={baseUrl} accessToken={accessToken} transport={transport} online={browserOnline && !offlineMode} onDenied={onDenied} />
-        <div className="profile-facts"><div><span>Sesión</span><strong>{offlineMode ? 'Acceso guardado sin validación actual' : 'Autenticada'}</strong></div><div><span>Estado de red</span><strong>{browserOnline && !offlineMode ? 'En línea' : 'Consulta offline'}</strong></div><div><span>Datos de demo</span><strong>Sintéticos</strong></div></div><button type="button" className="secondary" onClick={onRevalidate}>Revalidar acceso</button></section>}
+        <div className="profile-facts"><div><span>Sesión</span><strong>{offlineMode ? 'Acceso guardado sin validación actual' : 'Autenticada'}</strong></div><div><span>Estado de red</span><strong>{browserOnline && !offlineMode ? 'En línea' : 'Consulta offline'}</strong></div><div><span>Datos de demo</span><strong>Sintéticos</strong></div></div><button type="button" className="secondary" onClick={onRevalidate}>Comprobar mi sesión</button></section>}
     </div>
   </div>;
 }

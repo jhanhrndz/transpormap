@@ -15,9 +15,13 @@ test('recarga sin conexión y envía el reporte guardado al regresar la conexió
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await page.reload();
   await expect(page.locator('[data-feed-alert]').first()).toBeVisible();
+  const other = await context.newPage();
+  await other.goto('/#mine');
+  await expect(other.getByRole('heading', { name: 'Mis reportes', level: 1 })).toBeVisible();
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByText('Consulta offline de solo lectura')).toBeVisible();
+  await expect(page.locator('.connection-indicator')).toContainText('Sin conexión');
   await expect(page.locator('[data-feed-alert]').first()).toBeVisible();
   await page.getByRole('button', { name: /Publicar alerta/ }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Publicar alerta' });
@@ -29,8 +33,11 @@ test('recarga sin conexión y envía el reporte guardado al regresar la conexió
   await expect(dialog).toBeHidden();
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Enviar reporte guardado' })).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator('.pending-report').filter({ hasText: title })).toBeVisible();
+  await expect(page.locator('.connection-indicator')).toContainText('1 pendiente');
   const attempts: Array<{ key: string | undefined; body: string | null; status: number }> = [];
-  await page.route('**/v1/alerts', async route => {
+  await context.route('**/v1/alerts', async route => {
     const request = route.request();
     if (request.method() !== 'POST') return route.continue();
     const response = await route.fetch();
@@ -49,7 +56,14 @@ test('recarga sin conexión y envía el reporte guardado al regresar la conexió
   await page.getByRole('button', { name: 'Mis reportes', exact: true }).click();
   await expect(page.getByText(title).first()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Mis reportes' }).getByRole('heading', { name: title, exact: true })).toHaveCount(1);
-  await expect(page.locator('.pending-report').filter({ hasText: title })).toContainText('alerta enviada');
+  await expect(page.locator('.pending-report').filter({ hasText: title })).toHaveCount(0);
+  await expect(page.locator('.connection-indicator')).toContainText('En línea');
+  await expect(page.locator('.connection-indicator')).not.toContainText('pendiente');
+  await expect(other.locator('.pending-report').filter({ hasText: title })).toHaveCount(0);
+  await expect(other.getByRole('region', { name: 'Mis reportes' }).getByRole('heading', { name: title, exact: true })).toHaveCount(1);
+  await page.getByRole('button', { name: 'Alertas', exact: true }).click();
+  await page.getByRole('button', { name: /Publicar alerta/ }).first().click();
+  await expect(page.getByRole('dialog', { name: 'Publicar alerta' }).getByLabel('Título')).toHaveValue('');
 });
 
 test('avisa y elimina el reporte local al cerrar el acceso offline', async ({ page, context }) => {

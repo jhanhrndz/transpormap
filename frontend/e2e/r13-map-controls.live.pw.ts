@@ -1,5 +1,44 @@
 import { expect, test } from '@playwright/test';
 
+test('wheel zoom changes the map viewport', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Correo electrónico').fill('transportista@demo.invalid');
+  await page.getByLabel('Contraseña', { exact: true }).fill('RutaDemo-2026!');
+  await page.getByRole('button', { name: 'Iniciar sesión', exact: true }).click();
+  const map = page.locator('.alert-map');
+  await expect(map.locator('.leaflet-tile').first()).toBeAttached();
+  const zoom = () => map.locator('.leaflet-tile').first().getAttribute('src').then(src => new URL(src!).pathname.split('/')[1]);
+  const before = await zoom();
+  await map.hover();
+  await page.mouse.wheel(0, -250);
+  await expect.poll(zoom).not.toBe(before);
+  await page.getByRole('button', { name: 'Publicar alerta', exact: true }).click();
+  const picker = page.getByRole('dialog', { name: 'Publicar alerta' }).locator('.report-location-map');
+  await expect(picker.locator('.leaflet-tile').first()).toBeAttached();
+  const pickerZoom = () => picker.locator('.leaflet-tile').first().getAttribute('src').then(src => new URL(src!).pathname.split('/')[1]);
+  const pickerBefore = await pickerZoom();
+  await picker.hover();
+  await page.mouse.wheel(0, -250);
+  await expect.poll(pickerZoom).not.toBe(pickerBefore);
+});
+
+test('a touch pinch zooms the map', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+  await page.goto('/');
+  await page.getByLabel('Correo electrónico').fill('transportista@demo.invalid');
+  await page.getByLabel('Contraseña', { exact: true }).fill('RutaDemo-2026!');
+  await page.getByRole('button', { name: 'Iniciar sesión', exact: true }).click();
+  const map = page.locator('.alert-map');
+  await expect(map.locator('.leaflet-tile').first()).toBeAttached();
+  const zoom = () => map.locator('.leaflet-tile').first().getAttribute('src').then(src => new URL(src!).pathname.split('/')[1]);
+  const before = await zoom();
+  const box = (await map.boundingBox())!;
+  await cdp.send('Input.synthesizePinchGesture', { x: box.x + box.width / 2, y: box.y + box.height / 2, scaleFactor: 2, gestureSourceType: 'touch' });
+  await expect.poll(zoom).not.toBe(before);
+});
+
 test('map controls stay compact on desktop and open on demand on mobile', async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 950 });
   await page.goto('/');

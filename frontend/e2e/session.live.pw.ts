@@ -3,6 +3,25 @@ import { expect, test, type Page } from '@playwright/test';
 
 const demoPassword = 'RutaDemo-2026!';
 
+test('password visibility is accessible on login and registration', async ({ page }) => {
+  await page.goto('/');
+  for (const registration of [false, true]) {
+    if (registration) await page.getByRole('button', { name: 'Crear una cuenta', exact: true }).click();
+    const password = page.getByLabel('Contraseña', { exact: true });
+    await password.fill('RutaDemo-2026!');
+    const toggle = page.getByRole('button', { name: 'Mostrar contraseña' });
+    await expect(password).toHaveAttribute('type', 'password');
+    await toggle.focus();
+    await toggle.press('Space');
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(password).toHaveAttribute('type', 'text');
+    await expect(password).toHaveValue('RutaDemo-2026!');
+    await toggle.press('Space');
+    await expect(password).toHaveAttribute('type', 'password');
+  }
+});
+
 function responseFor(page: Page, method: string, path: string) {
   return page.waitForResponse(response =>
     response.request().method() === method && new URL(response.url()).pathname === path,

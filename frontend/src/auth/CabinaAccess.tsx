@@ -63,6 +63,7 @@ function Credentials({ auth, expired }: { auth: AuthController; expired: boolean
   const [status, setStatus] = useState<'ready' | 'loading' | 'success'>('ready');
   const announcedExpiry = useRef(false);
   const [register, setRegister] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const changedView = useRef(false);
   const busy = status !== 'ready';
@@ -100,9 +101,18 @@ function Credentials({ auth, expired }: { auth: AuthController; expired: boolean
       <fieldset disabled={busy}>
         {register && <CabinaField label="Alias" name="alias" autoComplete="nickname" minLength={2} maxLength={80} required />}
         <CabinaField label="Correo electrónico" name="email" type="email" maxLength={254} autoComplete="username" required />
-        <CabinaField key={register ? 'register' : 'login'} label="Contraseña" name="password" type="password"
-          autoComplete={register ? 'new-password' : 'current-password'} minLength={register ? 12 : undefined} maxLength={128}
-          hint={register ? 'Usa al menos 12 caracteres.' : undefined} required />
+        <div className="cabina-password">
+          <CabinaField key={register ? 'register' : 'login'} label="Contraseña" name="password" type={showPassword ? 'text' : 'password'}
+            autoComplete={register ? 'new-password' : 'current-password'} minLength={register ? 12 : undefined} maxLength={128}
+            hint={register ? 'Usa al menos 12 caracteres.' : undefined} required />
+          <button type="button" className="cabina-password-toggle" aria-label="Mostrar contraseña" aria-pressed={showPassword}
+            onClick={() => setShowPassword(value => !value)}>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" /><circle cx="12" cy="12" r="3" />
+              {showPassword && <path d="M4 4l16 16" />}
+            </svg>
+          </button>
+        </div>
       </fieldset>
       <div className="cabina-credentials-actions">
         <CabinaButton type="submit" variant="primary" disabled={busy} aria-busy={busy}>
@@ -110,6 +120,7 @@ function Credentials({ auth, expired }: { auth: AuthController; expired: boolean
         </CabinaButton>
         <CabinaButton disabled={busy} onClick={() => {
           changedView.current = true;
+          setShowPassword(false);
           setRegister(current => !current);
         }}>{register ? 'Volver a iniciar sesión' : 'Crear una cuenta'}</CabinaButton>
       </div>

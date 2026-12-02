@@ -33,7 +33,7 @@ describe('submission coordinator', () => {
       return { kind: 'accepted', alertId: 'same-alert' };
     });
     expect(sent).toEqual([prepared, prepared]);
-    expect(await store.get(owner, id)).toMatchObject({ status: 'accepted', alertId: 'same-alert' });
+    expect(await store.get(owner, id)).toBeUndefined();
   });
 
   it('persists a confirmed response as accepted', async () => {

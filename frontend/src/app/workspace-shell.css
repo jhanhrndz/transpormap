@@ -124,3 +124,6 @@
   }
   .workspace-nav .workspace-nav-overflow[data-mobile-open="true"] + .workspace-nav-overflow[data-mobile-open="true"] { bottom: calc(100% + 3.625rem); }
 }
+.connection-indicator { display: inline-flex; align-items: center; gap: .35rem; font-size: .75rem; white-space: nowrap; color: var(--cabina-ink); }
+.connection-indicator > span { width: .5rem; height: .5rem; border-radius: 50%; background: var(--cabina-muted); }
+.connection-indicator > span[data-online="true"] { background: var(--cabina-primary); }

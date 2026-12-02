@@ -92,9 +92,17 @@ export function createSubmissionStore(factory: IDBFactory = indexedDB, name = 't
     },
     async listPending(owner: SubmissionOwner): Promise<StoredSubmission[]> {
       validateOwner(owner);
-      return transaction(factory, name, 'readonly', (store, setResult) => {
+      return transaction(factory, name, 'readwrite', (store, setResult) => {
         const request = store.getAll(ownerRange(owner));
-        request.onsuccess = () => setResult((request.result as StoredSubmission[]).filter(record => isPending(record) || record.status === 'rejected' || (record.automatic && record.showSent !== false && record.status === 'accepted') || needsPhotoRetry(record) || needsPhotoReview(record)));
+        request.onsuccess = () => {
+          const records = request.result as StoredSubmission[];
+          for (const record of records) {
+            if (record.automatic && record.status === 'accepted' && (record.photoStatus === 'none' || record.photoStatus === 'available')) {
+              store.delete([owner.issuer, owner.subject, record.clientReportId]);
+            }
+          }
+          setResult(records.filter(record => isPending(record) || record.status === 'rejected' || needsPhotoRetry(record) || needsPhotoReview(record)));
+        };
       });
     },
     async discardPending(owner: SubmissionOwner): Promise<number> {
@@ -123,15 +131,16 @@ export function createSubmissionStore(factory: IDBFactory = indexedDB, name = 't
         request.onsuccess = () => setResult((request.result as StoredSubmission | undefined)?.photo);
       });
     },
-    async markAccepted(owner: SubmissionOwner, reportId: string, alertId: string): Promise<void> {
+    async markAccepted(owner: SubmissionOwner, reportId: string, alertId: string, idempotencyKey?: string): Promise<void> {
       validateOwner(owner);
       if (!alertId.trim()) throw new Error('La identidad de la alerta es obligatoria.');
       return transaction<void>(factory, name, 'readwrite', store => {
         const request = store.get([owner.issuer, owner.subject, reportId]);
         request.onsuccess = () => {
           const record = request.result as StoredSubmission | undefined;
-          if (!record || record.status !== 'sending') { store.transaction.abort(); return; }
-          store.put({ ...record, status: 'accepted', alertId, updatedAt: new Date().toISOString() });
+          if (!record || record.status !== 'sending' || (idempotencyKey !== undefined && record.idempotencyKey !== idempotencyKey)) { store.transaction.abort(); return; }
+          if (record.automatic && !record.photo) store.delete([owner.issuer, owner.subject, reportId]);
+          else store.put({ ...record, status: 'accepted', alertId, updatedAt: new Date().toISOString() });
         };
       });
     },
