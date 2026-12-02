@@ -31,6 +31,9 @@ class DatabaseConfiguration {
         }
         var source = new PGSimpleDataSource();
         source.setUrl(url);
+        if (url.contains("sslmode=verify-full") && !url.contains("sslrootcert=")) {
+            source.setSslfactory("org.postgresql.ssl.DefaultJavaSSLFactory");
+        }
         source.setUser(user);
         source.setPassword(password);
         Flyway.configure().dataSource(source).locations("classpath:db/migration").load().migrate();

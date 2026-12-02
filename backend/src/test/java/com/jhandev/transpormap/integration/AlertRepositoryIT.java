@@ -150,7 +150,7 @@ class AlertRepositoryIT {
         }
         assertTrue(repo.findVisible(author, first.id()).isEmpty());
         assertTrue(repo.listVisible(author, 100).isEmpty());
-        assertThrows(AlertRepository.Unavailable.class,
+        assertThrows(AlertRepository.Conflict.class,
                 () -> repo.create(author, "synthetic-key-123456", command, observed));
         try (var connection = source.getConnection();
              var statement = connection.prepareStatement("UPDATE transpormap_private.tm_account SET state = 'SUSPENDED' WHERE id = ?")) {

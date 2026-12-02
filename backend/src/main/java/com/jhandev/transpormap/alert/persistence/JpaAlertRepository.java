@@ -93,7 +93,7 @@ class JpaAlertRepository implements AlertRepository {
                     || !key.equals(existing.idempotencyKey) || !fingerprint.equals(existing.requestHash)) {
                 throw new Conflict();
             }
-            if (existing.removedAt != null) throw new Unavailable();
+            if (existing.removedAt != null) throw new Conflict();
             return new Created(existing.id, false);
         }
         long retryAfter = publicationRetryAfter(author, receivedAt);

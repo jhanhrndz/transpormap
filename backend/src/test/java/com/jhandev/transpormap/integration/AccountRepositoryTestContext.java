@@ -20,14 +20,14 @@ import org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean;
 import org.springframework.orm.jpa.vendor.HibernateJpaVendorAdapter;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
-final class AccountRepositoryTestContext {
+public final class AccountRepositoryTestContext {
     private AccountRepositoryTestContext() {}
 
     static AnnotationConfigApplicationContext open(DataSource source) {
         return open(source, 5);
     }
 
-    static AnnotationConfigApplicationContext open(DataSource source, int quota) {
+    public static AnnotationConfigApplicationContext open(DataSource source, int quota) {
         return open(source, quota, Clock.systemUTC());
     }
 

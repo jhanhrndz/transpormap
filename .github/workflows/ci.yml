@@ -57,3 +57,48 @@ jobs:
           java-version: '25.0.2'
       - name: Verificar backend y PostGIS
         run: sh ./mvnw --batch-mode verify -Ppostgis-it
+      - name: Guardar cobertura
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cobertura-backend
+          path: backend/target/site/jacoco/
+          if-no-files-found: error
+
+  stack-real:
+    name: Recorrido integrado
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Preparar Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22.17.1'
+          package-manager-cache: false
+      - name: Crear configuración efímera
+        shell: bash
+        run: |
+          node -e 'const {generateKeyPairSync,randomBytes}=require("node:crypto"); const {writeFileSync}=require("node:fs"); const {privateKey}=generateKeyPairSync("rsa",{modulusLength:2048}); const jwk={...privateKey.export({format:"jwk"}),kid:"ci-1"}; writeFileSync(".env",`POSTGRES_PASSWORD=${randomBytes(32).toString("hex")}\nTRANSPORMAP_AUTH_ACTIVE_KID=ci-1\nTRANSPORMAP_AUTH_SIGNING_JWK=${JSON.stringify(jwk)}\n`);'
+      - name: Levantar el stack real
+        run: docker compose -p transpormap-ci -f compose.yaml -f compose.e2e.yaml up --build -d --wait
+      - name: Instalar y ejecutar los recorridos
+        working-directory: frontend
+        env:
+          TRANSPORMAP_LIVE_ORIGIN: http://localhost:5180
+        run: |
+          npm ci
+          npx playwright install --with-deps chrome
+          npm run test:browser:live
+      - name: Recoger trazas tras un fallo
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trazas-stack-real
+          path: frontend/test-results/
+          if-no-files-found: ignore
+      - name: Detener el entorno efímero de CI
+        if: always()
+        run: docker compose -p transpormap-ci -f compose.yaml -f compose.e2e.yaml down -v

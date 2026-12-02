@@ -854,6 +854,29 @@ test('keeps an automatic offline report saved when the server rate limits it', a
   await expect(page.getByRole('button', { name: 'Enviar reporte guardado' })).toHaveCount(0);
 });
 
+test('a conflict after reconnecting preserves the session and explains the rejected report', async ({ page }) => {
+  await page.route('**/v1/alerts', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { items: [] } })
+    : route.fulfill({ status: 409, contentType: 'application/problem+json', body: '{"status":409}' }));
+  await page.goto('/e2e/alerts-fixture.html#alerts');
+  await openComposer(page);
+  await page.route('**/v1/me', route => route.abort('failed'));
+  await page.reload();
+  await openComposer(page);
+  await expect(page.getByText('Consulta offline de solo lectura')).toBeVisible();
+  await page.getByLabel('Título').fill('Reporte anterior');
+  await page.getByLabel('Descripción').fill('Reporte sintético guardado sin conexión.');
+  await placeReportPin(page);
+  await page.getByRole('button', { name: 'Guardar para enviar' }).click();
+  await page.unroute('**/v1/me');
+  await page.route('**/v1/me', route => route.fulfill({ json: { id: 'bfffcf41-d512-479c-b56a-1aac0dbdfb33', alias: 'Conductor', role: 'user' } }));
+  await page.getByRole('button', { name: 'Revalidar conexión' }).click();
+  await expect(page.locator('.toast').getByText(/servidor rechazó el reporte guardado/i)).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible();
+  await page.getByRole('button', { name: 'Mis reportes', exact: true }).first().click();
+  await expect(page.locator('.pending-report').filter({ hasText: 'Reporte anterior' })).toContainText('rechazado');
+});
+
 test('queues more than one offline report without overwriting or sending the earlier one', async ({ page }) => {
   let posts = 0;
   await page.route('**/v1/alerts', route => {

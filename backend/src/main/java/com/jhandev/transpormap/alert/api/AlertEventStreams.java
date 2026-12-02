@@ -84,6 +84,10 @@ class AlertEventStreams {
 
     @TransactionalEventListener
     public void onAlertPublished(AlertPublished event) {
+        invalidate();
+    }
+
+    void invalidate() {
         notices.incrementAndGet();
     }
 

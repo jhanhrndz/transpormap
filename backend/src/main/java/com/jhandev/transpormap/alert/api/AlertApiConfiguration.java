@@ -79,11 +79,13 @@ class AlertApiConfiguration {
         var authentication = new JwtAuthenticationConverter();
         authentication.setJwtGrantedAuthoritiesConverter(authorities);
         return http.securityMatcher("/v1/alerts", "/v1/alerts/**", "/v1/me", "/v1/me/**",
-                        "/v1/moderation/**", "/v1/admin/**")
+                        "/v1/moderation/**", "/v1/admin/**", "/actuator/metrics", "/actuator/metrics/**")
                 .cors(settings -> settings.configurationSource(cors))
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .authorizeHttpRequests(authorize -> authorize.anyRequest().authenticated())
+                .authorizeHttpRequests(authorize -> authorize
+                        .requestMatchers("/actuator/metrics", "/actuator/metrics/**").hasRole("ADMIN")
+                        .anyRequest().authenticated())
                 .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt.decoder(decoder)
                         .jwtAuthenticationConverter(authentication)))
                 .build();

@@ -2,7 +2,11 @@
 
 TransporMap es la refactorización del proyecto Java de escritorio original para explorar reportes comunitarios sobre vías en Colombia. La nueva solución usa una PWA para conductores y una API Java con Spring Boot. El producto está en desarrollo local; **no es un servicio oficial de tránsito ni está desplegado**.
 
-> **H1 verificado en local.** Compose levanta React, Spring Boot y PostgreSQL/PostGIS. Flyway prepara el esquema y el seeder carga datos sintéticos. La suite de Chrome contra el stack real comprueba registro, acceso por rol, renovación al recargar y cierre de sesión entre pestañas.
+![Mapa de alertas en escritorio, tema claro](docs/portfolio/capturas/mapa-escritorio-claro.png)
+
+[Mapa de escritorio oscuro](docs/portfolio/capturas/mapa-escritorio-oscuro.png) · [Mapa móvil claro](docs/portfolio/capturas/mapa-movil-claro.png) · [Mapa móvil oscuro](docs/portfolio/capturas/mapa-movil-oscuro.png) · [Moderación en escritorio](docs/portfolio/capturas/moderacion-escritorio-oscuro.png)
+
+> **Verificación local.** Compose levanta React, Spring Boot y PostgreSQL/PostGIS. Flyway prepara el esquema y el seeder carga datos sintéticos. Los recorridos de Chrome contra el stack real cubren acceso, publicación, mapa, moderación, tiempo real y el flujo offline. El CI de estos cambios se ejecutará cuando el propietario publique la rama.
 
 ## Capacidades actuales
 
@@ -14,9 +18,20 @@ TransporMap es la refactorización del proyecto Java de escritorio original para
 - Las sesiones conectadas reciben una señal SSE cuando Spring confirma una nueva publicación. Cada sesión consulta el mapa o feed con sus propios filtros y vuelve a consultar al reconectarse. La señal no contiene datos de la alerta y usa el JWT de acceso en la cabecera `Authorization`.
 - Panel ADMIN con cola de reportes, alertas ocultas, cuentas suspendidas e historial. La búsqueda y los indicadores consultan PostgreSQL. Ocultar retira la alerta de la vista del transportista. Suspender impide el acceso y revoca las sesiones de la cuenta. Una reversión agrega una decisión enlazada al historial.
 - Spring Boot con seguridad propia, JWT de acceso y refresh rotatorio. PostgreSQL/PostGIS, Flyway y persistencia JPA para cuentas y alertas.
-- PWA instalable: permite consultar las últimas alertas guardadas sin conexión e indica su antigüedad. Los reportes offline conservan la hora de observación y se envían automáticamente con una clave de idempotencia. Las fotos requieren conexión; al cerrar sesión se avisa antes de eliminar pendientes del dispositivo.
+- PWA instalable: consulta las últimas alertas guardadas sin conexión e indica su antigüedad. Los reportes creados offline conservan su hora de observación y se envían automáticamente al recuperar la conexión, con una clave de idempotencia. Las fotos requieren conexión. Al cerrar la sesión se avisa antes de eliminar los reportes pendientes del dispositivo.
 
 ## Arquitectura y documentación
+
+```mermaid
+flowchart LR
+    C[React · PWA] -->|Mismo origen /v1| B[Spring Boot · Security · API]
+    B -->|JPA y consultas PostGIS| D[(PostgreSQL / PostGIS)]
+    B -->|SSE autenticado| C
+    B -->|Migraciones| F[Flyway]
+    F --> D
+```
+
+Flyway aplica migraciones sobre la misma base PostgreSQL/PostGIS; el cliente conserva el shell y las últimas alertas consultadas para la lectura offline.
 
 - [Requisitos aprobados](docs/01-requisitos.md)
 - [Stack y arquitectura](docs/02-stack-y-arquitectura.md)
@@ -27,7 +42,7 @@ TransporMap es la refactorización del proyecto Java de escritorio original para
 - [Plan integral de desarrollo](docs/07-plan-integral-desarrollo.md)
 - [Sitemap y pantallas de la demo](docs/08-sitemap-demo.md)
 - [Capturas de portafolio](docs/portfolio/README.md)
-- [Contrato OpenAPI preliminar](docs/api/openapi-propuesta.yaml)
+- OpenAPI generado por Spring: `http://localhost:5173/v3/api-docs` y Swagger UI en `http://localhost:5173/swagger-ui/index.html`.
 - [Decisiones de arquitectura](docs/adr/README.md)
 - [Changelog](CHANGELOG.md)
 
@@ -69,7 +84,7 @@ Al publicar, el servidor comprueba el punto contra el polígono terrestre de Col
 
 Con Compose en ejecución, desde `frontend` puedes comprobar los recorridos reales de acceso, publicación y moderación con `npm.cmd ci` y `npm.cmd run test:browser:live -- --trace on`. La suite usa Chrome y apunta a `http://localhost:5173` de forma predeterminada.
 
-Para recorrer la demo, inicia sesión como transportista, abre el título de un pin en **Mapa** y publica una alerta con una referencia del lugar. En **Alertas**, confirma una publicación de otra cuenta. Para revisar reportes e historial, entra con la cuenta de moderación.
+El [guion de cinco minutos](docs/portfolio/guion-demo.md) recorre acceso, mapa, publicación, confirmaciones, tiempo real y moderación.
 
 Las decisiones de moderación se conservan en PostgreSQL con su motivo, cuenta responsable y fecha para consultar el historial.
 
@@ -137,8 +152,8 @@ Para repetir las integraciones JPA de moderación con una instancia local de Pos
 ## Estado de seguridad y operación
 
 - La API exige cuenta y valida los permisos en el servidor. El mapa usa teselas de OpenStreetMap y conserva un contorno local si las teselas fallan.
-- Quedan pendientes la publicación autorizada de la demo y la generación del contrato OpenAPI desde el código. El contrato enlazado arriba es el borrador versionado.
-- La opción evaluada el 26 de noviembre de 2026 es un contenedor Docker en Render Free que sirva React y Spring Boot bajo el mismo origen, con PostgreSQL/PostGIS en Neon Free. Antes de publicar se deben comprobar la memoria con 512 MB, el arranque, Flyway, las cookies sobre HTTPS y la persistencia de fotos. [Render Free](https://render.com/docs/free) · [Límites de Neon](https://neon.com/pricing) · [PostGIS en Neon](https://neon.com/docs/extensions/postgis)
+- La publicación de la demo requiere autorización. El contrato OpenAPI se genera desde los controladores de Spring; la definición publicada debe revisarse junto con las pruebas de contrato.
+- La opción evaluada para la demo es un contenedor Docker en Render Free que sirva React y Spring Boot bajo el mismo origen, con PostgreSQL/PostGIS en Neon Free. Render indica que suspende el servicio tras 15 minutos sin tráfico y que reactivarlo tarda aproximadamente un minuto; consulta sus límites y posibles cargos antes de crear la cuenta. Neon anuncia 100 CU-h mensuales y 1 GB por proyecto en su plan Free. La conexión real, Flyway, PostGIS y las cookies HTTPS siguen pendientes de probar con cuentas autorizadas. [Render Free](https://render.com/docs/free) · [Límites de Neon](https://neon.com/pricing) · [PostGIS en Neon](https://neon.com/docs/extensions/postgis)
 
 ### Ensayo local con un solo origen y 512 MiB
 
@@ -152,11 +167,26 @@ docker stats --no-stream transpormap512-backend-1
 docker compose --env-file .env -p transpormap512 -f compose.512mb.yaml logs backend
 ```
 
-En el ensayo local, Spring Boot registr? 24,255 s de arranque y Docker midi? 278,6 MiB en reposo de los 512 MiB disponibles. La base corr?a en un contenedor separado. Estas cifras no incluyen la espera del proveedor al reactivar una instancia suspendida.
+En el último ensayo local con la imagen del Dockerfile de raíz, Spring Boot registró 24,148 s de arranque y Docker midió 302,1 MiB en reposo de los 512 MiB disponibles. PostgreSQL/PostGIS corría en un contenedor separado. Estas cifras no incluyen la espera del proveedor al reactivar una instancia suspendida ni prueban una carga sostenida.
 
 Las nuevas fotos se guardan en PostgreSQL. El seeder repone el contenido de las fotos sintéticas ya registradas y conserva sus identificadores. El volumen anterior permite seguir leyendo fotos locales heredadas. Para mover esas fotos al entorno público hace falta copiar sus datos o usar una base inicial limpia con el seeder.
 
 La pantalla de espera comprueba `/v1/health` antes de restaurar la sesión. Si el proveedor aún no ha entregado el HTML después de una visita en frío, la pantalla de arranque del proveedor se muestra primero.
+
+### Preparar la publicación de la demo
+
+La publicación requiere que el propietario cree y configure las cuentas. Estos pasos no se han ejecutado ni verificado con proveedores reales:
+
+1. Una vez que el código de entrega esté en GitHub, crea un proyecto gratuito en Neon y una base dedicada exclusivamente a datos sintéticos. Habilita PostGIS siguiendo la documentación del proveedor.
+2. Copia los datos de conexión a un lugar privado. Configura `TRANSPORMAP_DB_URL` como `jdbc:postgresql://HOST/BASE?sslmode=verify-full`, sustituyendo `HOST` y `BASE`; configura por separado `TRANSPORMAP_DB_USER` y `TRANSPORMAP_DB_PASSWORD`. No incluyas usuario ni contraseña en la URL JDBC. La JVM debe confiar en el certificado del proveedor.
+3. Crea en Render un servicio Docker gratuito vinculado al repositorio y selecciona el `Dockerfile` de la raíz. El frontend y la API se sirven desde el mismo origen. Mantén el despliegue automático deshabilitado hasta haber revisado las variables y los límites del proveedor.
+4. Configura las variables de `render.yaml`, en particular `TRANSPORMAP_AUTH_SIGNING_JWK` con una clave privada RSA nueva, `TRANSPORMAP_AUTH_ACTIVE_KID` con su identificador, `TRANSPORMAP_AUTH_COOKIE_SECURE=true` y `TRANSPORMAP_API_ALLOWED_ORIGINS` con el origen HTTPS final, sin barra al final. Genera el JWK con el comando local descrito arriba y nunca lo publiques en Git.
+5. Autoriza el primer despliegue desde Render. Comprueba el arranque, las migraciones, el acceso a PostGIS, `/v1/health`, Swagger y el recorrido de las cuentas sintéticas. Si falla TLS o faltan permisos para extensiones, revisa los registros sin compartir claves ni datos de conexión.
+6. Revisa los contadores de uso y posibles cargos en ambos proveedores. Las cuentas de demostración tienen contraseñas públicas y pueden modificar datos compartidos; no habilites un enlace abierto hasta acordar y probar el reinicio o la restricción de esos datos.
+
+El reinicio sintético está **desactivado por defecto**. Para evaluarlo, usa exclusivamente una base nueva y dedicada cuyo nombre siga `transpormap_demo_<sufijo>`, con minúsculas, números o guiones bajos en el sufijo. Tras el primer arranque con Flyway, crea en esa base la tabla `transpormap_private.tm_demo_reset_guard` con una columna `marker text PRIMARY KEY` e inserta un marcador privado aleatorio de 16 a 128 caracteres. Configura en el servicio `TRANSPORMAP_DEMO_RESET_ENABLED=true`, `TRANSPORMAP_DEMO_RESET_DATABASE` con el nombre exacto y `TRANSPORMAP_DEMO_RESET_MARKER` con el mismo marcador. La tarea se ejecuta al inicio y después cada 24 horas; si no coinciden la base y el marcador, se rechaza. No actives estas variables sobre la base local ni una base con datos que quieras conservar.
+
+El reinicio oculta publicaciones que no son del catálogo inicial, restablece los ejemplos y conserva las filas y claves de idempotencia. Un reintento de un reporte ya ocultado recibe un conflicto y permanece como rechazado, sin crear un duplicado. Los votos sobre ejemplos, los reportes de abuso, el historial, las filas y las fotos se conservan: los indicadores pueden seguir reflejando actividad anterior y el almacenamiento puede crecer. El reinicio no es una limpieza completa de la base. Al reanudarse un servicio suspendido, la tarea vuelve a ejecutarse tras el arranque. La operación y la configuración real en Neon deben probarse antes de habilitar la demo pública.
 
 ## CI
 
@@ -170,8 +200,12 @@ npm.cmd run test:browser:live
 Pop-Location
 ```
 
-GitHub Actions en `.github/workflows/ci.yml` está configurado para ejecutar pruebas unitarias, pruebas de interfaz en Chrome, compilación del cliente y verificación de Spring Boot con Testcontainers/PostGIS. El recorrido real contra Compose se ejecuta localmente con `npm.cmd run test:browser:live` y queda pendiente de incorporar al workflow.
+GitHub Actions en `.github/workflows/ci.yml` está configurado para ejecutar pruebas unitarias, pruebas de interfaz en Chrome, compilación del cliente, verificación de Spring Boot con Testcontainers/PostGIS y recorridos contra Compose. La ejecución remota de esta versión aún no está verificada: no se ha hecho push.
 
 ## Historia del proyecto
 
 TransporMap comenzó como una aplicación Java de escritorio con Swing, Ant y Oracle. Esta versión conserva la idea de alertas comunitarias para transportistas y la transforma en una aplicación web con Spring Boot, React y PostgreSQL/PostGIS. El proyecto original permanece disponible en el historial de Git.
+
+## Ideas aparcadas
+
+Notificaciones push, fotos en la cola offline, navegación de rutas turn-by-turn y funciones para una operación con usuarios reales quedan fuera de esta demo de portafolio.

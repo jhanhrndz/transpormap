@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: transpormap-demo
+    runtime: docker
+    plan: free
+    autoDeployTrigger: "off"
+    healthCheckPath: /v1/health
+    envVars:
+      - key: TRANSPORMAP_API_ENABLED
+        value: "true"
+      - key: TRANSPORMAP_SEED_ENABLED
+        value: "true"
+      - key: TRANSPORMAP_AUTH_LOCAL_ENABLED
+        value: "true"
+      - key: TRANSPORMAP_AUTH_COOKIE_SECURE
+        value: "true"
+      - key: TRANSPORMAP_ALERTS_EXPIRATION_INTERVAL
+        value: PT10M
+      - key: TRANSPORMAP_DB_URL
+        sync: false
+      - key: TRANSPORMAP_DB_USER
+        sync: false
+      - key: TRANSPORMAP_DB_PASSWORD
+        sync: false
+      - key: TRANSPORMAP_AUTH_SIGNING_JWK
+        sync: false
+      - key: TRANSPORMAP_AUTH_ACTIVE_KID
+        sync: false
+      - key: TRANSPORMAP_API_ALLOWED_ORIGINS
+        sync: false

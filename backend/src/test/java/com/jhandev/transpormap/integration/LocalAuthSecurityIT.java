@@ -83,6 +83,26 @@ class LocalAuthSecurityIT {
     private ApplicationEvents events;
 
     @Test
+    void exposesGeneratedApiAndRestrictsMetricsToAdministrators() throws Exception {
+        mvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.openapi").exists())
+                .andExpect(jsonPath("$.paths['/v1/alerts']").exists())
+                .andExpect(jsonPath("$.paths['/v1/alerts/events']").exists())
+                .andExpect(jsonPath("$.components.securitySchemes.bearerAuth.scheme").value("bearer"));
+        mvc.perform(get("/swagger-ui/index.html")).andExpect(status().isOk());
+        mvc.perform(get("/actuator/health")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+        mvc.perform(get("/actuator/metrics")).andExpect(status().isUnauthorized());
+        var driver = login(DRIVER, DEMO_PASSWORD);
+        mvc.perform(get("/actuator/metrics").header(HttpHeaders.AUTHORIZATION, bearer(driver)))
+                .andExpect(status().isForbidden());
+        var moderator = login("moderador@demo.invalid", DEMO_PASSWORD);
+        mvc.perform(get("/actuator/metrics").header(HttpHeaders.AUTHORIZATION, bearer(moderator)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.names").isArray());
+    }
+
+    @Test
     void announcesNewAlertsOverAnAuthenticatedStream() throws Exception {
         mvc.perform(get(ALERT_EVENTS).accept(MediaType.TEXT_EVENT_STREAM)).andExpect(status().isUnauthorized());
         String observer = bearer(register("stream-" + UUID.randomUUID() + "@demo.invalid"));

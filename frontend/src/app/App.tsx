@@ -486,6 +486,7 @@ function Workspace({ session, sessionSource, apiBaseUrl, profile, onProfileSaved
             return;
           }
           if (!cancelled && attempt.value.status === 'accepted') notify('success', 'Reporte enviado automáticamente.');
+          if (!cancelled && attempt.value.status === 'rejected') notify('error', 'El servidor rechazó el reporte guardado. Revisa su estado en Mis reportes.');
         } catch (error) {
           if (error instanceof ApiError && (error.status === 401 || error.status === 403)) { if (!cancelled) onDenied(); return; }
           const seconds = error instanceof ApiError && error.status === 429 ? error.retryAfterSeconds ?? 60 : 15;
