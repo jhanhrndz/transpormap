@@ -144,8 +144,9 @@ test('restaura y reactiva con auditoría enlazada contra la API real', async ({ 
     await page.getByRole('dialog', { name: action }).getByRole('button', { name: 'Confirmar decisión' }).click();
     expect((await saved).status()).toBe(204);
   }
-  async function reverse(action: string, reason: string) {
-    await page.getByRole('button', { name: action, exact: true }).click();
+  async function reverse(target: string, action: string, reason: string) {
+    const entry = page.locator('article').filter({ has: page.getByRole('heading', { name: target, exact: true }) });
+    await entry.getByRole('button', { name: action, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: action });
     const submit = dialog.getByRole('button', { name: 'Registrar decisión' });
     await expect(submit).toBeDisabled();
@@ -179,13 +180,13 @@ test('restaura y reactiva con auditoría enlazada contra la API real', async ({ 
     await nav.getByRole('button', { name: 'Alertas ocultas' }).click();
     await search(titles[0]!);
     await expect(page.getByRole('heading', { name: titles[0], exact: true })).toBeVisible();
-    await reverse('Restaurar alerta', 'Vía reabierta ' + key);
+    await reverse(titles[0]!, 'Restaurar alerta', 'Vía reabierta ' + key);
     await expect(page.locator('.toast').getByText('Alerta restaurada.')).toBeVisible();
     await expect(page.getByText('No hay resultados para esta búsqueda.')).toBeVisible();
     await nav.getByRole('button', { name: 'Cuentas suspendidas' }).click();
     await search(alias);
     await expect(page.getByRole('heading', { name: alias, exact: true })).toBeVisible();
-    await reverse('Reactivar cuenta', 'Evidencia aclarada ' + key);
+    await reverse(alias, 'Reactivar cuenta', 'Evidencia aclarada ' + key);
     await expect(page.locator('.toast').getByText('Cuenta reactivada.')).toBeVisible();
     await expect(page.getByText('No hay resultados para esta búsqueda.')).toBeVisible();
     await nav.getByRole('button', { name: 'Historial' }).click();
