@@ -26,9 +26,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.17.1'
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Instalar dependencias
-        run: npm ci
+        run: npm ci --fetch-retries=4 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=60000
       - name: Ejecutar pruebas
         run: npm test
       - name: Preparar Chrome para pruebas E2E
@@ -55,10 +56,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '25.0.2'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Preparar Maven Wrapper con reintentos
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            sh ./mvnw --version && exit 0
+            [ "$attempt" = 3 ] && exit 1
+            sleep $((attempt * 10))
+          done
       - name: Verificar backend y PostGIS
         run: sh ./mvnw --batch-mode verify -Ppostgis-it
       - name: Guardar cobertura
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: cobertura-backend
           path: backend/target/site/jacoco/
@@ -77,7 +88,8 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22.17.1'
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       - name: Crear configuración efímera
         shell: bash
         run: |
@@ -89,12 +101,12 @@ jobs:
         env:
           TRANSPORMAP_LIVE_ORIGIN: http://localhost:5180
         run: |
-          npm ci
+          npm ci --fetch-retries=4 --fetch-retry-mintimeout=5000 --fetch-retry-maxtimeout=60000
           npx playwright install --with-deps chrome
           npm run test:browser:live
       - name: Recoger trazas tras un fallo
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: trazas-stack-real
           path: frontend/test-results/
