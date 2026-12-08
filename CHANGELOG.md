@@ -1,6 +1,10 @@
 # Changelog
 
-Los cambios notables de TransporMap se registran aquí. El proyecto sigue en desarrollo y aún no tiene una versión desplegada.
+Los cambios notables de TransporMap se registran aquí. El proyecto cuenta con una demo desplegada con datos sintéticos.
+
+## Sin publicar
+
+- Añade al README los enlaces al video y a la demo desplegada, y retira documentación de planificación obsoleta.
 
 ## Unreleased — 2026-11-24
 

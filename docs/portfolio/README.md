@@ -14,4 +14,4 @@ La interfaz es una PWA responsive conectada a una API Java con Spring Boot. Esta
 
 ![Panel de moderación](screenshots/moderacion-escritorio.png)
 
-El sitemap, las secciones y los límites funcionales están documentados en [08-sitemap-demo.md](../08-sitemap-demo.md). La demo usa datos en memoria y no es un servicio de información vial real.
+La demo utiliza datos sintéticos almacenados en PostgreSQL y no es un servicio de información vial real. Puedes [ver el video](https://youtu.be/OAO30DiGrBQ) o [probar la aplicación](https://transpormap.onrender.com/).
