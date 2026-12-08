@@ -3,7 +3,7 @@
 ![Java 25](https://img.shields.io/badge/Java-25-ED8B00?logo=openjdk&logoColor=white)
 ![Spring Boot 4.1.2](https://img.shields.io/badge/Spring_Boot-4.1.2-6DB33F?logo=springboot&logoColor=white)
 ![PostgreSQL y PostGIS](https://img.shields.io/badge/PostgreSQL-PostGIS-4169E1?logo=postgresql&logoColor=white)
-![React](https://img.shields.io/badge/React-TypeScript-087EA4?logo=react&logoColor=white)
+![React y TypeScript](docs/portfolio/react-typescript-badge.svg)
 [![Integración continua](https://github.com/jhanhrndz/transpormap/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jhanhrndz/transpormap/actions/workflows/ci.yml)
 
 TransporMap es una aplicación web de portafolio para compartir alertas sobre el estado de las vías en Colombia. Permite consultar un mapa, reportar novedades y participar en su confirmación y moderación.
